@@ -1,0 +1,14 @@
+#!/bin/bash
+set -e
+ 
+deploy(){
+    forge script script/Deploy.s.sol \
+        --broadcast \
+        --verify \
+        --rpc-url "$chain" --browser
+}
+export DEPLOYER=$1
+chain="mainnet"  WETH_ADDR=0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2 USDC_ADDR=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 deploy
+chain="optimism" WETH_ADDR=0x4200000000000000000000000000000000000006 USDC_ADDR=0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85 deploy
+chain="arbitrum" WETH_ADDR=0x82aF49447D8a07e3bd95BD0d56f35241523fBab1 USDC_ADDR=0xaf88d065e77c8cC2239327C5EDb3A432268e5831 deploy
+chain="base"     WETH_ADDR=0x4200000000000000000000000000000000000006 USDC_ADDR=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 deploy
