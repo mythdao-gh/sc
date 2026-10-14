@@ -11,14 +11,8 @@ interface ICreateX {
         uint256 constructorAmount;
         uint256 initCallAmount;
     }
-    function deployCreate2(
-        bytes32 salt,
-        bytes memory initCode
-    ) external payable returns (address);
-    function computeCreate2Address(
-        bytes32 salt,
-        bytes32 initCodeHash
-    ) external view returns (address);
+    function deployCreate2(bytes32 salt, bytes memory initCode) external payable returns (address);
+    function computeCreate2Address(bytes32 salt, bytes32 initCodeHash) external view returns (address);
     function deployCreate2AndInit(
         bytes32 salt,
         bytes memory initCode,
@@ -30,8 +24,7 @@ interface ICreateX {
 
 contract DeployScript is Script {
     // CreateX is deployed at the same address on all chains
-    ICreateX constant CREATEX =
-        ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
+    ICreateX constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
     bytes32 constant SALT = keccak256("goatcoin");
 
     function setUp() public {}
@@ -42,11 +35,7 @@ contract DeployScript is Script {
 
         Token goatcoin = Token(
             CREATEX.deployCreate2(
-                SALT,
-                abi.encodePacked(
-                    type(Token).creationCode,
-                    abi.encode(deployer, "GoatCoin", "GOAT")
-                )
+                SALT, abi.encodePacked(type(Token).creationCode, abi.encode(deployer, "GoatCoin", "GOAT"))
             )
         );
         goatcoin.addMargin(IERC20(vm.envAddress("WETH_ADDR")), 3);

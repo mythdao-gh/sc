@@ -1,0 +1,86 @@
+import { getAddress, isAddress, type Address, type Chain } from "viem";
+import { arbitrum, base, mainnet, optimism } from "viem/chains";
+
+const configuredAddress = (
+  import.meta.env.VITE_TOKEN_ADDRESS ?? import.meta.env.VITE_CONTRACT_ADDRESS ?? ""
+).trim();
+
+/**
+ * Vite replaces VITE_* values during the build. There is deliberately no
+ * address input in the UI: changing the target contract is a build/deploy
+ * configuration change, not a runtime user choice.
+ */
+export const CONTRACT_ADDRESS: Address | undefined =
+  isAddress(configuredAddress) && configuredAddress !== "0x0000000000000000000000000000000000000000"
+    ? getAddress(configuredAddress)
+    : undefined;
+
+/** These are the networks used by script/Deploy.s.sol. The CreateX salt and
+ * constructor arguments make CONTRACT_ADDRESS identical on each one. */
+export const DEPLOYED_CHAINS = [mainnet, optimism, arbitrum, base] as const;
+const chainById = new Map<number, Chain>(DEPLOYED_CHAINS.map((chain) => [chain.id, chain]));
+
+function parsePositiveInteger(value: string | undefined): number | undefined {
+  if (!value?.trim()) return undefined;
+  const parsed = Number(value.trim());
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseChainIds(value: string | undefined): number[] {
+  if (!value?.trim()) return [];
+  return [...new Set(value.split(",").map((item) => parsePositiveInteger(item)).filter((id): id is number => id !== undefined))];
+}
+
+const configuredChainIds = parseChainIds(import.meta.env.VITE_CHAIN_IDS);
+const configuredChains = configuredChainIds
+  .map((id) => chainById.get(id))
+  .filter((chain): chain is Chain => chain !== undefined);
+
+/**
+ * By default, include every chain that the deploy script targets. VITE_CHAIN_IDS
+ * can narrow that set for a deployment, but cannot accidentally add a chain on
+ * which this repository does not deploy the deterministic address.
+ */
+export const SUPPORTED_CHAINS: readonly Chain[] = configuredChains.length > 0 ? configuredChains : DEPLOYED_CHAINS;
+
+const configuredDefaultChainId = parsePositiveInteger(
+  import.meta.env.VITE_DEFAULT_CHAIN_ID ?? import.meta.env.VITE_CHAIN_ID,
+);
+
+export const DEFAULT_CHAIN_ID =
+  configuredDefaultChainId && SUPPORTED_CHAINS.some((chain) => chain.id === configuredDefaultChainId)
+    ? configuredDefaultChainId
+    : SUPPORTED_CHAINS[0]?.id ?? mainnet.id;
+
+function validRpcUrl(value: string | undefined): string | undefined {
+  const trimmed = value?.trim() ?? "";
+  return /^https?:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
+const rpcOverrides: Partial<Record<number, string>> = {
+  [mainnet.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_MAINNET),
+  [optimism.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_OPTIMISM),
+  [arbitrum.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_ARBITRUM),
+  [base.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_BASE),
+};
+
+// Keep the original single-RPC setting useful as an override for the default chain.
+const legacyRpcUrl = validRpcUrl(import.meta.env.VITE_RPC_URL);
+if (legacyRpcUrl && !rpcOverrides[DEFAULT_CHAIN_ID]) rpcOverrides[DEFAULT_CHAIN_ID] = legacyRpcUrl;
+
+export function getSupportedChain(chainId: number | undefined): Chain | undefined {
+  if (chainId === undefined) return undefined;
+  return SUPPORTED_CHAINS.find((chain) => chain.id === chainId);
+}
+
+export function getRpcUrl(chainId: number): string | undefined {
+  const chain = getSupportedChain(chainId);
+  return rpcOverrides[chainId] ?? chain?.rpcUrls.default.http[0];
+}
+
+export const SHORT_ADDRESS_LENGTH = 6;
+
+export function shortenAddress(address: string, chars = SHORT_ADDRESS_LENGTH): string {
+  if (address.length <= chars * 2 + 2) return address;
+  return `${address.slice(0, chars + 2)}…${address.slice(-chars)}`;
+}

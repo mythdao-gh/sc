@@ -10,23 +10,23 @@ import {Ownable} from "openzeppelin-contracts/contracts/access/Ownable.sol";
 
 contract Token is ERC20Crosschain, Ownable {
     mapping(address => uint256) margin;
-    constructor(
-        address owner,
-        string memory name,
-        string memory symbol
-    ) ERC20(name, symbol) CrosschainLinked(new Link[](0)) Ownable(owner) {
+
+    constructor(address owner, string memory name, string memory symbol)
+        ERC20(name, symbol)
+        CrosschainLinked(new Link[](0))
+        Ownable(owner)
+    {
         _mint(owner, 1_000_000_000_000_000_000);
     }
+
     function addChain(address gateway, uint256 chainId) external onlyOwner {
-        _setLink(
-            gateway,
-            InteroperableAddress.formatEvmV1(chainId, address(this)),
-            true
-        );
+        _setLink(gateway, InteroperableAddress.formatEvmV1(chainId, address(this)), true);
     }
+
     function addMargin(IERC20 token, uint256 amount) external onlyOwner {
         margin[address(token)] += amount;
     }
+
     function subMargin(IERC20 token, uint256 amount) external onlyOwner {
         if (amount > margin[address(token)]) {
             margin[address(token)] = 0;
@@ -34,24 +34,16 @@ contract Token is ERC20Crosschain, Ownable {
             margin[address(token)] -= amount;
         }
     }
-    function toThis(
-        IERC20 token,
-        uint256 amount
-    ) internal view returns (uint256) {
+
+    function toThis(IERC20 token, uint256 amount) internal view returns (uint256) {
         return (amount * totalSupply()) / token.balanceOf(address(this));
     }
-    function fromThis(
-        IERC20 token,
-        uint256 amount
-    ) internal view returns (uint256) {
+
+    function fromThis(IERC20 token, uint256 amount) internal view returns (uint256) {
         return (amount * token.balanceOf(address(this))) / totalSupply();
     }
-    function deposit(
-        IERC20 token,
-        uint256 amount,
-        address target,
-        address src
-    ) external returns (uint256 r) {
+
+    function deposit(IERC20 token, uint256 amount, address target, address src) external returns (uint256 r) {
         require(token.transferFrom(src, address(this), amount));
         r = toThis(token, amount);
         require(margin[address(token)] != 0);
@@ -61,20 +53,14 @@ contract Token is ERC20Crosschain, Ownable {
         _mint(owner(), fee);
         _mint(target, r);
     }
-    function widthdraw(
-        IERC20 token,
-        uint256 amount,
-        address target
-    ) external returns (uint256 result) {
+
+    function widthdraw(IERC20 token, uint256 amount, address target) external returns (uint256 result) {
         _burn(msg.sender, amount);
         result = fromThis(token, amount);
         require(token.transfer(target, fromThis(token, amount)));
     }
-    function widthdrawApprove(
-        IERC20 token,
-        uint256 amount,
-        address target
-    ) external returns (uint256 result) {
+
+    function widthdrawApprove(IERC20 token, uint256 amount, address target) external returns (uint256 result) {
         _burn(msg.sender, amount);
         uint256 old = token.allowance(address(this), target);
         result = fromThis(token, amount);
