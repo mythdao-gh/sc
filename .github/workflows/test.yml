@@ -33,3 +33,9 @@ jobs:
 
       - name: Run Forge tests
         run: forge test -vvv
+
+      - name: Install z3 for symbolic tests
+        run: sudo apt-get update && sudo apt-get install -y z3
+
+      - name: Run Forge symbolic tests
+        run: forge test --symbolic -vv

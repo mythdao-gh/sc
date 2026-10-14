@@ -7,6 +7,13 @@ optimizer_runs = 1000000
 via_ir = true
 bytecode_hash = "none"
 
+[fuzz]
+runs = 512
+
+[invariant]
+runs = 256
+depth = 250
+
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
 
 [rpc_endpoints]

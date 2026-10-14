@@ -44,8 +44,8 @@ contract Token is ERC20Crosschain, Ownable {
     }
 
     function deposit(IERC20 token, uint256 amount, address target, address src) external returns (uint256 r) {
-        require(token.transferFrom(src, address(this), amount));
         r = toThis(token, amount);
+        require(token.transferFrom(src, address(this), amount));
         require(margin[address(token)] != 0);
         uint256 fee = r >> margin[address(token)];
         require(fee != 0);
@@ -55,15 +55,15 @@ contract Token is ERC20Crosschain, Ownable {
     }
 
     function widthdraw(IERC20 token, uint256 amount, address target) external returns (uint256 result) {
-        _burn(msg.sender, amount);
         result = fromThis(token, amount);
-        require(token.transfer(target, fromThis(token, amount)));
+        _burn(msg.sender, amount);
+        require(token.transfer(target, result));
     }
 
     function widthdrawApprove(IERC20 token, uint256 amount, address target) external returns (uint256 result) {
+        result = fromThis(token, amount);
         _burn(msg.sender, amount);
         uint256 old = token.allowance(address(this), target);
-        result = fromThis(token, amount);
         require(token.approve(target, 0));
         require(token.approve(target, result + old));
     }
