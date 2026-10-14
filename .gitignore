@@ -21,3 +21,6 @@ docs/
 
 node_modules/
 dist/
+playwright-report/
+test-results/
+tests/.e2e/

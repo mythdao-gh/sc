@@ -124,6 +124,7 @@ code,
   gap: 12px;
 }
 
+.wallet-control,
 .network-control {
   display: grid;
   min-width: 154px;
@@ -135,6 +136,7 @@ code,
   text-transform: uppercase;
 }
 
+.wallet-control select,
 .network-control select {
   min-height: 30px;
   border: 1px solid var(--line);
@@ -149,6 +151,7 @@ code,
   text-transform: none;
 }
 
+.wallet-control select:focus,
 .network-control select:focus {
   border-color: #869bea;
   box-shadow: 0 0 0 3px rgba(49, 87, 213, 0.11);
@@ -720,8 +723,10 @@ code,
     justify-content: space-between;
   }
 
+  .wallet-control,
   .network-control {
-    flex: 1 1 170px;
+    flex: 1 1 145px;
+    min-width: 0;
   }
 
   .header-actions .button {

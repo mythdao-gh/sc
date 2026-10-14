@@ -1,5 +1,5 @@
 import { getAddress, isAddress, type Address, type Chain } from "viem";
-import { arbitrum, base, mainnet, optimism } from "viem/chains";
+import { anvil, arbitrum, base, mainnet, optimism } from "viem/chains";
 
 const configuredAddress = (
   import.meta.env.VITE_TOKEN_ADDRESS ?? import.meta.env.VITE_CONTRACT_ADDRESS ?? ""
@@ -18,7 +18,8 @@ export const CONTRACT_ADDRESS: Address | undefined =
 /** These are the networks used by script/Deploy.s.sol. The CreateX salt and
  * constructor arguments make CONTRACT_ADDRESS identical on each one. */
 export const DEPLOYED_CHAINS = [mainnet, optimism, arbitrum, base] as const;
-const chainById = new Map<number, Chain>(DEPLOYED_CHAINS.map((chain) => [chain.id, chain]));
+const configurableChains = [...DEPLOYED_CHAINS, anvil];
+const chainById = new Map<number, Chain>(configurableChains.map((chain) => [chain.id, chain]));
 
 function parsePositiveInteger(value: string | undefined): number | undefined {
   if (!value?.trim()) return undefined;
@@ -38,8 +39,8 @@ const configuredChains = configuredChainIds
 
 /**
  * By default, include every chain that the deploy script targets. VITE_CHAIN_IDS
- * can narrow that set for a deployment, but cannot accidentally add a chain on
- * which this repository does not deploy the deterministic address.
+ * can narrow that set (and can select the local Anvil chain for tests), but
+ * cannot accidentally add an unknown network.
  */
 export const SUPPORTED_CHAINS: readonly Chain[] = configuredChains.length > 0 ? configuredChains : DEPLOYED_CHAINS;
 
@@ -62,6 +63,7 @@ const rpcOverrides: Partial<Record<number, string>> = {
   [optimism.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_OPTIMISM),
   [arbitrum.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_ARBITRUM),
   [base.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_BASE),
+  [anvil.id]: validRpcUrl(import.meta.env.VITE_RPC_URL_ANVIL),
 };
 
 // Keep the original single-RPC setting useful as an override for the default chain.

@@ -35,6 +35,22 @@ type ReadClient = PublicClient;
 type WriteClient = WalletClient;
 type NoticeKind = "info" | "success" | "warning" | "error";
 
+type WalletRegistration = {
+  id: string;
+  provider: EIP1193Provider;
+  name: string;
+  rdns?: string;
+};
+
+type Eip6963ProviderDetail = {
+  info?: {
+    uuid?: string;
+    name?: string;
+    rdns?: string;
+  };
+  provider?: EIP1193Provider;
+};
+
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("The #app element is missing");
 
@@ -49,6 +65,10 @@ app.innerHTML = `
         </span>
       </a>
       <div class="header-actions">
+        <label class="wallet-control" for="wallet-select">
+          <span>Wallet</span>
+          <select id="wallet-select" aria-label="Select wallet"></select>
+        </label>
         <label class="network-control" for="network-select">
           <span>Network</span>
           <select id="network-select" aria-label="Select deployed network"></select>
@@ -238,6 +258,7 @@ app.innerHTML = `
 const ownerPanel = byId<HTMLDivElement>("owner-panel");
 const connectButton = byId<HTMLButtonElement>("connect-button");
 const networkPill = byId<HTMLSpanElement>("network-pill");
+const walletSelect = byId<HTMLSelectElement>("wallet-select");
 const networkSelect = byId<HTMLSelectElement>("network-select");
 const contractAddressElement = byId<HTMLElement>("contract-address");
 const copyAddressButton = byId<HTMLButtonElement>("copy-address");
@@ -247,6 +268,8 @@ const statusNotice = byId<HTMLDivElement>("status-notice");
 const activityList = byId<HTMLOListElement>("activity-list");
 
 let provider: EIP1193Provider | undefined = window.ethereum;
+let activeWalletId: string | undefined = provider ? "injected" : undefined;
+const walletRegistrations = new Map<string, WalletRegistration>();
 let selectedChainId = DEFAULT_CHAIN_ID;
 let readClient: ReadClient | undefined;
 let walletClient: WriteClient | undefined;
@@ -259,6 +282,74 @@ let contractStateReady = false;
 let ownerAddress: Address | undefined;
 let ownerPanelIsRendered = false;
 let refreshGeneration = 0;
+let boundProvider: EIP1193Provider | undefined;
+let boundProviderHandlers: {
+  accountsChanged: (accounts: Address[]) => void;
+  chainChanged: (chainId: string) => void;
+  disconnect: () => void;
+} | undefined;
+
+function renderWalletOptions(): void {
+  walletSelect.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = walletRegistrations.size > 0 ? "Select wallet" : "No wallet detected";
+  placeholder.selected = !activeWalletId;
+  walletSelect.append(placeholder);
+
+  for (const wallet of walletRegistrations.values()) {
+    const option = document.createElement("option");
+    option.value = wallet.id;
+    option.textContent = wallet.rdns ? `${wallet.name} · ${wallet.rdns}` : wallet.name;
+    option.selected = wallet.id === activeWalletId;
+    walletSelect.append(option);
+  }
+  walletSelect.disabled = walletRegistrations.size === 0;
+}
+
+function registerWallet(wallet: WalletRegistration): void {
+  const existing = [...walletRegistrations.entries()].find(([, entry]) => entry.provider === wallet.provider);
+  if (existing && existing[0] === "injected" && wallet.id !== "injected") {
+    walletRegistrations.delete("injected");
+    if (activeWalletId === "injected") activeWalletId = wallet.id;
+  }
+  walletRegistrations.set(wallet.id, wallet);
+  if (!provider) {
+    provider = wallet.provider;
+    activeWalletId = wallet.id;
+    wireProviderEvents();
+  }
+  renderWalletOptions();
+}
+
+function handleAnnounceProvider(event: Event): void {
+  const detail = (event as CustomEvent<Eip6963ProviderDetail>).detail;
+  const id = detail?.info?.uuid?.trim() || detail?.info?.rdns?.trim();
+  if (!id || !detail.provider) return;
+  registerWallet({
+    id,
+    provider: detail.provider,
+    name: detail.info?.name?.trim() || "Injected wallet",
+    rdns: detail.info?.rdns?.trim(),
+  });
+}
+
+async function selectWallet(walletId: string): Promise<void> {
+  const wallet = walletRegistrations.get(walletId);
+  if (!wallet || wallet.provider === provider) {
+    if (wallet) activeWalletId = wallet.id;
+    renderWalletOptions();
+    return;
+  }
+
+  unwireProviderEvents();
+  provider = wallet.provider;
+  activeWalletId = wallet.id;
+  resetWallet();
+  wireProviderEvents();
+  renderWalletOptions();
+  await syncWallet();
+}
 
 function createReadClient(targetChainId: number, transportProvider?: EIP1193Provider): ReadClient | undefined {
   const chain = getSupportedChain(targetChainId);
@@ -933,19 +1024,41 @@ function resetWallet(): void {
   addActivity("Wallet disconnected", "info");
 }
 
+function unwireProviderEvents(): void {
+  if (!boundProvider || !boundProviderHandlers) return;
+  boundProvider.removeListener("accountsChanged", boundProviderHandlers.accountsChanged);
+  boundProvider.removeListener("chainChanged", boundProviderHandlers.chainChanged);
+  boundProvider.removeListener("disconnect", boundProviderHandlers.disconnect);
+  boundProvider = undefined;
+  boundProviderHandlers = undefined;
+}
+
 function wireProviderEvents(): void {
-  if (!provider) return;
-  provider.on("accountsChanged", (accounts) => {
+  unwireProviderEvents();
+  const currentProvider = provider;
+  if (!currentProvider) return;
+
+  const accountsChanged = (accounts: Address[]) => {
+    if (provider !== currentProvider) return;
     if (accounts.length === 0) {
       resetWallet();
       return;
     }
     void syncWallet(accounts[0]).catch((error: unknown) => setStatus(getErrorMessage(error), "error"));
-  });
-  provider.on("chainChanged", () => {
+  };
+  const chainChanged = () => {
+    if (provider !== currentProvider) return;
     void syncWallet().catch((error: unknown) => setStatus(getErrorMessage(error), "error"));
-  });
-  provider.on("disconnect", () => resetWallet());
+  };
+  const disconnect = () => {
+    if (provider === currentProvider) resetWallet();
+  };
+
+  boundProvider = currentProvider;
+  boundProviderHandlers = { accountsChanged, chainChanged, disconnect };
+  currentProvider.on("accountsChanged", accountsChanged);
+  currentProvider.on("chainChanged", chainChanged);
+  currentProvider.on("disconnect", disconnect);
 }
 
 function initialize(): void {
@@ -971,6 +1084,13 @@ function initialize(): void {
   });
 
   connectButton.addEventListener("click", () => void connectWallet());
+  walletSelect.addEventListener("change", () => {
+    if (!walletSelect.value) return;
+    void selectWallet(walletSelect.value).catch((error: unknown) => {
+      setStatus(getErrorMessage(error), "error");
+      addActivity(`Wallet selection failed: ${getErrorMessage(error)}`, "error");
+    });
+  });
   networkSelect.addEventListener("change", () => {
     const targetChainId = Number(networkSelect.value);
     if (!Number.isSafeInteger(targetChainId)) return;
@@ -989,9 +1109,15 @@ function initialize(): void {
   });
 
   readClient = createReadClient(selectedChainId);
+  if (window.ethereum) {
+    registerWallet({ id: "injected", provider: window.ethereum, name: "Browser wallet" });
+  }
+  window.addEventListener("eip6963:announceProvider", handleAnnounceProvider);
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
   attachReadHandlers();
   attachPublicHandlers();
   wireProviderEvents();
+  renderWalletOptions();
   renderConnection();
   updateFormAvailability();
 

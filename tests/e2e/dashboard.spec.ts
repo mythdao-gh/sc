@@ -1,0 +1,107 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const rpcUrl = "http://127.0.0.1:8545";
+const owner = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const recipient = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+
+async function installEip6963Wallets(page: Page): Promise<void> {
+  await page.addInitScript(({ endpoint, ownerAddress, recipientAddress }) => {
+    function makeProvider(account: string, name: string, uuid: string, initiallyConnected: boolean) {
+      let accounts = initiallyConnected ? [account] : [];
+      let chainId = "0x7a69";
+      const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+      const emit = (event: string, ...args: unknown[]) => {
+        for (const listener of listeners.get(event) ?? []) listener(...args);
+      };
+
+      const provider = {
+        async request({ method, params = [] }: { method: string; params?: unknown[] }) {
+          if (method === "eth_requestAccounts") {
+            accounts = [account];
+            emit("accountsChanged", accounts);
+            return accounts;
+          }
+          if (method === "eth_accounts") return accounts;
+          if (method === "eth_chainId") return chainId;
+          if (method === "wallet_switchEthereumChain") {
+            chainId = (params[0] as { chainId: string }).chainId;
+            emit("chainChanged", chainId);
+            return null;
+          }
+          if (method === "wallet_addEthereumChain") return null;
+
+          const response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params }),
+          });
+          const body = await response.json();
+          if (body.error) {
+            const error = new Error(body.error.message ?? "RPC request failed") as Error & { code?: number };
+            error.code = body.error.code;
+            throw error;
+          }
+          return body.result;
+        },
+        on(event: string, listener: (...args: unknown[]) => void) {
+          const listenersForEvent = listeners.get(event) ?? new Set();
+          listenersForEvent.add(listener);
+          listeners.set(event, listenersForEvent);
+        },
+        removeListener(event: string, listener: (...args: unknown[]) => void) {
+          listeners.get(event)?.delete(listener);
+        },
+      };
+
+      return { provider, info: { uuid, name, rdns: `com.example.${uuid}` } };
+    }
+
+    const wallets = [
+      makeProvider(ownerAddress, "Anvil Owner Wallet", "anvil-owner", false),
+      makeProvider(recipientAddress, "Anvil Viewer Wallet", "anvil-viewer", false),
+    ];
+
+    window.addEventListener("eip6963:requestProvider", () => {
+      for (const wallet of wallets) {
+        window.dispatchEvent(new CustomEvent("eip6963:announceProvider", { detail: wallet }));
+      }
+    });
+  }, { endpoint: rpcUrl, ownerAddress: owner, recipientAddress: recipient });
+}
+
+test("discovers EIP-6963 wallets, connects, reads, and gates owner controls", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.goto("/");
+
+  await expect(page.locator("#wallet-select option")).toHaveCount(3);
+  await expect(page.locator("#wallet-select")).toContainText("Anvil Owner Wallet");
+  await expect(page.locator("#wallet-select")).toContainText("Anvil Viewer Wallet");
+
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#token-name")).toHaveText("GoatCoin");
+  await expect(page.locator("#network-pill")).toHaveText("Anvil");
+  await expect(page.locator("#owner-panel")).toBeVisible();
+  await expect(page.locator("#add-chain-form")).toBeVisible();
+
+  await page.locator("#wallet-select").selectOption("anvil-viewer");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeHidden();
+  await expect(page.locator("#owner-status")).toHaveText("Connected wallet is not the owner");
+});
+
+test("executes a token transfer against Anvil", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeVisible();
+
+  await page.locator("#transfer-form input[name=to]").fill(recipient);
+  await page.locator("#transfer-form input[name=amount]").fill("1");
+  await page.locator("#transfer-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Transfer confirmed.", { timeout: 30_000 });
+
+  await page.locator("#balance-form input[name=account]").fill(recipient);
+  await page.locator("#balance-form button[type=submit]").click();
+  await expect(page.locator("#balance-result")).toContainText("1 GOAT");
+});
