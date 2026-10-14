@@ -211,6 +211,20 @@ export const tokenAbi = [
   },
 ] as const satisfies Abi;
 
+/** The CreateX entrypoint used by script/Deploy.s.sol for deterministic deployments. */
+export const createXAbi = [
+  {
+    type: "function",
+    name: "deployCreate2",
+    stateMutability: "payable",
+    inputs: [
+      { name: "salt", type: "bytes32" },
+      { name: "initCode", type: "bytes" },
+    ],
+    outputs: [{ name: "newContract", type: "address" }],
+  },
+] as const satisfies Abi;
+
 /** The subset of OpenZeppelin's AxelarGatewayAdapter the UI reads to prepare gas payments. */
 export const axelarAdapterAbi = [
   {

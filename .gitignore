@@ -21,6 +21,9 @@ docs/
 
 node_modules/
 dist/
+# Generated browser deployment and verification assets
+/src/generated/
+/public/token-verify.json
 playwright-report/
 test-results/
 tests/.e2e/

@@ -587,6 +587,16 @@ code,
   display: block;
 }
 
+.result-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.result-actions .button {
+  width: 100%;
+}
+
 .owner-panel {
   border-color: #ddc8f1;
   background: linear-gradient(145deg, #fcfaff, #ffffff 75%);

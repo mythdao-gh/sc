@@ -17,8 +17,21 @@ import {
   type PublicClient,
   type WalletClient,
 } from "viem";
-import { axelarAdapterAbi, axelarGasServiceAbi, tokenAbi } from "./abi";
+import { axelarAdapterAbi, axelarGasServiceAbi, createXAbi, tokenAbi } from "./abi";
 import { formatEvmV1 } from "./interop";
+import {
+  buildInitCode,
+  CREATEX_ADDRESS,
+  DEFAULT_TOKEN_NAME,
+  DEFAULT_TOKEN_SYMBOL,
+  DEPLOY_SALT,
+  predictCreateXAddress,
+} from "./deploy";
+import {
+  TOKEN_COMPILER_VERSION,
+  TOKEN_CONTRACT_IDENTIFIER,
+  TOKEN_CREATION_BYTECODE,
+} from "./generated/token-bytecode";
 import {
   CONTRACT_ADDRESS,
   DEFAULT_CHAIN_ID,
@@ -243,6 +256,36 @@ app.innerHTML = `
         </div>
       </section>
 
+      <section class="panel" aria-labelledby="deploy-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Deploy</p>
+            <h2 id="deploy-heading">Deploy the token from your wallet</h2>
+          </div>
+          <span class="section-kicker" id="deploy-mode">Checking CreateX…</span>
+        </div>
+        <div class="form-grid form-grid-three">
+          <form class="action-card" id="deploy-form" data-deploy-form>
+            <div class="card-heading"><h3>Deploy Token</h3><span class="function-name">CreateX · CREATE2</span></div>
+            <p class="field-help" id="deploy-explainer">With the Forge defaults, this uses the same salt and bytecode as script/Deploy.s.sol; the predicted address updates with your constructor inputs.</p>
+            <label>Owner <input name="owner" type="text" placeholder="0x…" autocomplete="off" required /></label>
+            <label>Name <input name="name" type="text" value="GoatCoin" required /></label>
+            <label>Symbol <input name="symbol" type="text" value="GOAT" required /></label>
+            <output class="form-result" id="deploy-predicted" aria-live="polite">—</output>
+            <button class="button button-primary" type="submit">Deploy</button>
+          </form>
+          <div class="action-card">
+            <div class="card-heading"><h3>Result</h3><span class="function-name">deployment</span></div>
+            <output class="form-result result-stack" id="deploy-result" aria-live="polite">No deployment in this session.</output>
+            <div class="result-actions">
+              <button class="button button-secondary" id="use-deployment-button" type="button" disabled>Use this deployment</button>
+              <button class="button button-secondary" id="verify-button" type="button" disabled>Verify on Sourcify</button>
+            </div>
+            <output class="form-result" id="verify-result" aria-live="polite"></output>
+          </div>
+        </div>
+      </section>
+
       <section class="panel owner-panel hidden" id="owner-panel" aria-labelledby="owner-heading"></section>
 
       <section class="activity-panel" aria-labelledby="activity-heading">
@@ -295,6 +338,9 @@ let contractStateReady = false;
 let ownerAddress: Address | undefined;
 let ownerPanelIsRendered = false;
 let refreshGeneration = 0;
+let activeContractAddress: Address | undefined = CONTRACT_ADDRESS;
+let createXAvailable: boolean | undefined;
+let lastDeployment: DeploymentResult | undefined;
 let boundProvider: EIP1193Provider | undefined;
 let boundProviderHandlers: {
   accountsChanged: (accounts: Address[]) => void;
@@ -385,6 +431,48 @@ function byId<T extends HTMLElement>(id: string): T {
 
 function formById(id: string): HTMLFormElement {
   return byId<HTMLFormElement>(id);
+}
+
+const SESSION_DEPLOYMENT_PREFIX = "goatcoin.session-deployment.";
+
+function sessionDeploymentKey(targetChainId: number): string {
+  return `${SESSION_DEPLOYMENT_PREFIX}${targetChainId}`;
+}
+
+function restoreSessionDeployment(targetChainId: number): void {
+  activeContractAddress = CONTRACT_ADDRESS;
+  try {
+    const stored = sessionStorage.getItem(sessionDeploymentKey(targetChainId));
+    if (stored && isAddress(stored)) activeContractAddress = getAddress(stored);
+  } catch {
+    // Storage can be unavailable in privacy-restricted contexts; use the build-time address.
+  }
+  renderContractAddress();
+}
+
+function setActiveContract(address: Address): void {
+  activeContractAddress = address;
+  if (chainId !== undefined) {
+    try {
+      sessionStorage.setItem(sessionDeploymentKey(chainId), address);
+    } catch {
+      // A session-only override is still useful when storage is unavailable.
+    }
+  }
+  renderContractAddress();
+}
+
+function renderContractAddress(): void {
+  contractAddressElement.textContent = activeContractAddress ?? "Not configured";
+  contractAddressElement.title = activeContractAddress ?? "";
+  const configured = CONTRACT_ADDRESS && activeContractAddress && sameAddress(CONTRACT_ADDRESS, activeContractAddress);
+  const chipLabel = contractAddressElement.closest(".contract-chip")?.querySelector<HTMLElement>(".chip-label");
+  if (chipLabel) chipLabel.textContent = configured ? "Deterministic contract" : "Session deployment";
+}
+
+function requireContractAddress(): Address {
+  if (!activeContractAddress) throw new Error("Deploy a token or configure VITE_TOKEN_ADDRESS and rebuild the UI first.");
+  return activeContractAddress;
 }
 
 function setText(id: string, value: string): void {
@@ -499,13 +587,13 @@ function getErrorMessage(error: unknown): string {
 }
 
 function getConfiguredClient(): ReadClient {
-  if (!CONTRACT_ADDRESS) throw new Error("Configure VITE_TOKEN_ADDRESS and rebuild the UI first.");
+  requireContractAddress();
   if (!readClient) throw new Error("Select a supported deployed network before reading the contract.");
   return readClient;
 }
 
 function assertWriteReady(): { client: WriteClient; sender: Address } {
-  if (!CONTRACT_ADDRESS) throw new Error("Configure VITE_TOKEN_ADDRESS and rebuild the UI first.");
+  requireContractAddress();
   if (!walletClient || !account) throw new Error("Connect a wallet before sending a transaction.");
   if (!getSupportedChain(chainId)) {
     throw new Error("Switch your wallet to one of the deployed networks before sending transactions.");
@@ -538,7 +626,7 @@ async function buildGasPayment(
   const chainOnly = formatEvmV1(destChainId);
 
   const [gateway] = await client.readContract({
-    address: CONTRACT_ADDRESS as Address,
+    address: requireContractAddress(),
     abi: tokenAbi,
     functionName: "getLink",
     args: [chainOnly],
@@ -575,7 +663,7 @@ async function buildGasPayment(
   // Mirrors AxelarGatewayAdapter.sendMessage: abi.encode(senderIA, recipientIA, tokenPayload)
   const payload = encodeAbiParameters(
     [{ type: "bytes" }, { type: "bytes" }, { type: "bytes" }],
-    [formatEvmV1(chainId, CONTRACT_ADDRESS as Address), to, tokenPayload],
+    [formatEvmV1(chainId, requireContractAddress()), to, tokenPayload],
   );
   return { adapter: gateway, destinationChain, destinationAdapter, payload };
 }
@@ -601,7 +689,7 @@ async function writeContract(
 ): Promise<Hash> {
   const { client, sender } = assertWriteReady();
   return client.writeContract({
-    address: CONTRACT_ADDRESS as Address,
+    address: requireContractAddress(),
     abi: tokenAbi,
     functionName: functionName as never,
     args: args as never,
@@ -653,8 +741,244 @@ async function runTransaction(
   }
 }
 
+const SOURCIFY_CHAIN_IDS = new Set([1, 10, 42161, 8453]);
+
+type DeploymentResult = { address: Address; hash: Hash; chainId: number; viaCreateX: boolean };
+
+function updateDeployControls(): void {
+  const form = formById("deploy-form");
+  const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
+  const ready = Boolean(
+    TOKEN_CREATION_BYTECODE && walletClient && account && getSupportedChain(chainId) && createXAvailable !== undefined,
+  );
+  if (button) button.disabled = !ready;
+  const sameNetwork = lastDeployment?.chainId === chainId;
+  byId<HTMLButtonElement>("use-deployment-button").disabled = !sameNetwork;
+  byId<HTMLButtonElement>("verify-button").disabled = !sameNetwork || !SOURCIFY_CHAIN_IDS.has(chainId ?? 0);
+  updateDeployPreview();
+}
+
+function updateDeployPreview(): void {
+  const form = formById("deploy-form");
+  const output = byId<HTMLOutputElement>("deploy-predicted");
+  const ownerValue = getOptionalInput(form, "owner");
+  const name = getOptionalInput(form, "name") || DEFAULT_TOKEN_NAME;
+  const symbol = getOptionalInput(form, "symbol") || DEFAULT_TOKEN_SYMBOL;
+  if (!ownerValue || !isAddress(ownerValue)) {
+    output.textContent = "Enter a valid owner to preview the deployment address.";
+    return;
+  }
+  if (createXAvailable === undefined) {
+    output.textContent = "Checking whether CreateX is deployed on this network…";
+    return;
+  }
+  if (!createXAvailable) {
+    output.textContent = "CreateX not found on this network; direct CREATE will return the address after confirmation.";
+    return;
+  }
+  try {
+    const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, getAddress(ownerValue), name, symbol);
+    output.textContent = `Predicted address: ${predictCreateXAddress(initCode)}`;
+  } catch (error) {
+    output.textContent = getErrorMessage(error);
+  }
+}
+
+async function refreshCreateXAvailability(): Promise<void> {
+  const client = readClient;
+  createXAvailable = undefined;
+  if (client) {
+    try {
+      const code = await client.getCode({ address: CREATEX_ADDRESS });
+      createXAvailable = Boolean(code && code !== "0x");
+    } catch {
+      createXAvailable = undefined;
+    }
+  }
+  const mode = byId<HTMLElement>("deploy-mode");
+  const explainer = byId<HTMLElement>("deploy-explainer");
+  if (createXAvailable) {
+    mode.textContent = "CreateX available · deterministic";
+    explainer.textContent = "CreateX is available. With the Forge defaults and this owner, the predicted address matches script/Deploy.s.sol.";
+  } else if (createXAvailable === false) {
+    mode.textContent = "Direct CREATE fallback";
+    explainer.textContent = "CreateX is not deployed on this network (normal for Anvil); the wallet will deploy the same Forge bytecode directly.";
+  } else {
+    mode.textContent = "Unable to check CreateX";
+    explainer.textContent = "The network RPC could not confirm CreateX. Deployment is disabled until that check succeeds.";
+  }
+  updateDeployControls();
+}
+
+function renderDeploymentResult(result: DeploymentResult): void {
+  const output = byId<HTMLOutputElement>("deploy-result");
+  output.replaceChildren();
+  const addressLine = document.createElement("span");
+  addressLine.textContent = `Address: ${result.address}`;
+  const transactionLine = document.createElement("span");
+  transactionLine.textContent = `Transaction: ${result.hash}`;
+  const methodLine = document.createElement("span");
+  methodLine.textContent = result.viaCreateX ? "Method: CreateX deployCreate2" : "Method: direct contract creation";
+  output.append(addressLine, transactionLine, methodLine);
+
+  const useButton = byId<HTMLButtonElement>("use-deployment-button");
+  useButton.disabled = false;
+  const verifyButton = byId<HTMLButtonElement>("verify-button");
+  verifyButton.disabled = result.chainId !== chainId || !SOURCIFY_CHAIN_IDS.has(chainId ?? 0);
+}
+
+async function verifyDeployment(): Promise<void> {
+  const result = lastDeployment;
+  const verifyButton = byId<HTMLButtonElement>("verify-button");
+  const output = byId<HTMLOutputElement>("verify-result");
+  if (!result || !chainId || result.chainId !== chainId || !SOURCIFY_CHAIN_IDS.has(chainId)) {
+    output.textContent = result && result.chainId !== chainId
+      ? `Switch back to chain ${result.chainId} to verify this deployment.`
+      : "Sourcify does not support this network or no deployment is available.";
+    return;
+  }
+
+  verifyButton.disabled = true;
+  output.textContent = "Submitting source files to Sourcify…";
+  try {
+    const response = await fetch("/token-verify.json");
+    if (!response.ok) throw new Error("Verification build data is unavailable; run npm run build first.");
+    const stdJsonInput = await response.json();
+    const body: Record<string, unknown> = {
+      stdJsonInput,
+      compilerVersion: TOKEN_COMPILER_VERSION,
+      contractIdentifier: TOKEN_CONTRACT_IDENTIFIER,
+    };
+    // A CreateX transaction wraps the creation bytecode, so let Sourcify find it
+    // from the deployed address instead of treating the wrapper call as creation code.
+    if (!result.viaCreateX) body.creationTransactionHash = result.hash;
+
+    const submission = await fetch(`https://sourcify.dev/server/v2/verify/${chainId}/${result.address}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const submitted = await submission.json() as { verificationId?: string; message?: string; error?: string };
+    if (!submission.ok || !submitted.verificationId) {
+      throw new Error(submitted.message ?? submitted.error ?? "Sourcify rejected the verification request.");
+    }
+
+    output.textContent = `Verification submitted (${submitted.verificationId}). Checking result…`;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+      const statusResponse = await fetch(`https://sourcify.dev/server/v2/verify/${submitted.verificationId}`);
+      const status = await statusResponse.json() as {
+        status?: string;
+        jobStatus?: string;
+        error?: string;
+        message?: string;
+        contract?: { match?: string };
+      };
+      if (!statusResponse.ok) throw new Error(status.message ?? status.error ?? "Unable to read Sourcify status.");
+      const state = status.status ?? status.jobStatus ?? "pending";
+      const match = status.contract?.match;
+      if (match) {
+        output.textContent = `Sourcify result: ${match}.`;
+        setStatus(`Source verification completed: ${match}.`, "success");
+        return;
+      }
+      if (/fail|error|rejected/i.test(state)) throw new Error(status.message ?? status.error ?? `Sourcify ${state}.`);
+    }
+    output.textContent = `Verification is still processing. Ticket: ${submitted.verificationId}`;
+  } catch (error) {
+    output.textContent = getErrorMessage(error);
+    setStatus(`Verification unavailable: ${getErrorMessage(error)}`, "warning");
+  } finally {
+    verifyButton.disabled = !lastDeployment || lastDeployment.chainId !== chainId || !SOURCIFY_CHAIN_IDS.has(chainId ?? 0);
+  }
+}
+
+async function deployFromWallet(form: HTMLFormElement): Promise<void> {
+  const targetChain = getSupportedChain(chainId);
+  if (!walletClient || !account || !targetChain) {
+    throw new Error("Connect a wallet on a supported network before deploying.");
+  }
+  const owner = parseAddress(getInput(form, "owner"), "Owner");
+  const name = getInput(form, "name");
+  const symbol = getInput(form, "symbol");
+  const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol);
+  let hash: Hash;
+  let predicted: Address | undefined;
+
+  if (createXAvailable === undefined) {
+    throw new Error("CreateX availability has not been confirmed by the selected network.");
+  }
+  if (createXAvailable) {
+    predicted = predictCreateXAddress(initCode);
+    const existingCode = await readClient?.getCode({ address: predicted });
+    if (existingCode && existingCode !== "0x") throw new Error(`A token is already deployed at ${predicted}.`);
+    hash = await walletClient.writeContract({
+      address: CREATEX_ADDRESS,
+      abi: createXAbi,
+      functionName: "deployCreate2",
+      args: [DEPLOY_SALT, initCode],
+      account,
+      chain: targetChain,
+    });
+  } else {
+    hash = await walletClient.sendTransaction({ account, data: initCode, chain: targetChain });
+  }
+
+  setStatus(`Token deployment submitted: ${shortenAddress(hash, 10)}`, "info");
+  addActivity(`Token deployment submitted (${shortenAddress(hash, 10)})`, "info");
+  const client = readClient;
+  if (!client) throw new Error("The selected network has no readable RPC client.");
+  const receipt = await client.waitForTransactionReceipt({ hash });
+  if (receipt.status === "reverted") throw new Error("The token deployment was reverted.");
+  const address = predicted ?? receipt.contractAddress;
+  if (!address) throw new Error("The deployment receipt did not include a contract address.");
+  const deployedCode = await client.getCode({ address });
+  if (!deployedCode || deployedCode === "0x") throw new Error("The receipt succeeded but no contract code was found.");
+
+  lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(predicted) };
+  renderDeploymentResult(lastDeployment);
+  setStatus("Token deployment confirmed.", "success");
+  addActivity(`Token deployed at ${shortenAddress(address)}`, "success");
+  if (activeContractAddress && !sameAddress(activeContractAddress, address)) {
+    addActivity("Use this deployment to point the dashboard at the new token for this session.", "info");
+  }
+}
+
+function attachDeployHandlers(): void {
+  const form = formById("deploy-form");
+  const ownerInput = form.elements.namedItem("owner");
+  if (ownerInput instanceof HTMLInputElement && account) ownerInput.value = account;
+  for (const name of ["owner", "name", "symbol"]) {
+    const field = form.elements.namedItem(name);
+    if (field instanceof HTMLInputElement) field.addEventListener("input", updateDeployPreview);
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = form.querySelector<HTMLButtonElement>("button[type=submit]");
+    if (submit) submit.disabled = true;
+    try {
+      await deployFromWallet(form);
+    } catch (error) {
+      const message = getErrorMessage(error);
+      setStatus(message, "error");
+      addActivity(`Token deployment failed: ${message}`, "error");
+    } finally {
+      updateDeployControls();
+    }
+  });
+
+  byId<HTMLButtonElement>("use-deployment-button").addEventListener("click", async () => {
+    if (!lastDeployment) return;
+    setActiveContract(lastDeployment.address);
+    setStatus("Dashboard now uses this deployment for the current session.", "success");
+    addActivity(`Using token ${shortenAddress(lastDeployment.address)}`, "success");
+    await refreshContractState();
+  });
+  byId<HTMLButtonElement>("verify-button").addEventListener("click", () => void verifyDeployment());
+}
+
 function updateFormAvailability(): void {
-  const canWrite = Boolean(CONTRACT_ADDRESS && walletClient && account && contractStateReady && getSupportedChain(chainId));
+  const canWrite = Boolean(activeContractAddress && walletClient && account && contractStateReady && getSupportedChain(chainId));
   document.querySelectorAll<HTMLFormElement>("[data-write-form]").forEach((form) => {
     form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
       input.disabled = !canWrite || (input.name === "gasAmount" && !getCheckbox(form, "payGas"));
@@ -663,7 +987,7 @@ function updateFormAvailability(): void {
     if (button) button.disabled = !canWrite;
   });
 
-  const canRead = Boolean(CONTRACT_ADDRESS && readClient);
+  const canRead = Boolean(activeContractAddress && readClient);
   document.querySelectorAll<HTMLFormElement>("[data-read-form]").forEach((form) => {
     form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
       input.disabled = !canRead;
@@ -790,13 +1114,13 @@ async function refreshContractState(): Promise<void> {
   ownerAddress = undefined;
   renderConnection();
   renderOwnerActions();
-  if (!CONTRACT_ADDRESS || !readClient) {
+  if (!activeContractAddress || !readClient) {
     updateFormAvailability();
     return;
   }
 
   const client = readClient;
-  const address = CONTRACT_ADDRESS;
+  const address = activeContractAddress;
   const results = await Promise.allSettled([
     client.readContract({ address, abi: tokenAbi, functionName: "name" }),
     client.readContract({ address, abi: tokenAbi, functionName: "symbol" }),
@@ -862,7 +1186,7 @@ function attachReadHandlers(): void {
     try {
       const client = getConfiguredClient();
       const address = parseAddress(getInput(form, "account"), "Account");
-      const value = await client.readContract({ address: CONTRACT_ADDRESS as Address, abi: tokenAbi, functionName: "balanceOf", args: [address] });
+      const value = await client.readContract({ address: requireContractAddress(), abi: tokenAbi, functionName: "balanceOf", args: [address] });
       output.textContent = `${formatTokenAmount(value)} ${tokenSymbol} (${value.toString()} base units)`;
     } catch (error) {
       output.textContent = getErrorMessage(error);
@@ -877,7 +1201,7 @@ function attachReadHandlers(): void {
       const client = getConfiguredClient();
       const owner = parseAddress(getInput(form, "owner"), "Token owner");
       const spender = parseAddress(getInput(form, "spender"), "Spender");
-      const value = await client.readContract({ address: CONTRACT_ADDRESS as Address, abi: tokenAbi, functionName: "allowance", args: [owner, spender] });
+      const value = await client.readContract({ address: requireContractAddress(), abi: tokenAbi, functionName: "allowance", args: [owner, spender] });
       output.textContent = `${formatTokenAmount(value)} ${tokenSymbol} (${value.toString()} base units)`;
     } catch (error) {
       output.textContent = getErrorMessage(error);
@@ -891,7 +1215,7 @@ function attachReadHandlers(): void {
     try {
       const client = getConfiguredClient();
       const chain = parseBytes(getInput(form, "chain"), "Chain identifier");
-      const [gateway, counterpart] = await client.readContract({ address: CONTRACT_ADDRESS as Address, abi: tokenAbi, functionName: "getLink", args: [chain] });
+      const [gateway, counterpart] = await client.readContract({ address: requireContractAddress(), abi: tokenAbi, functionName: "getLink", args: [chain] });
       output.replaceChildren();
       const gatewayLine = document.createElement("span");
       gatewayLine.textContent = `Gateway: ${gateway}`;
@@ -1088,7 +1412,9 @@ async function switchToChain(targetChainId: number): Promise<void> {
 
   if (!provider || !account) {
     readClient = createReadClient(targetChainId);
+    restoreSessionDeployment(targetChainId);
     renderConnection();
+    await refreshCreateXAvailability();
     await refreshContractState();
     return;
   }
@@ -1159,7 +1485,11 @@ async function syncWallet(nextAccount?: Address): Promise<void> {
   readClient = activeChain
     ? createReadClient(activeChain.id, provider)
     : createReadClient(selectedChainId);
+  restoreSessionDeployment(activeChain?.id ?? selectedChainId);
+  const deployOwner = formById("deploy-form").elements.namedItem("owner");
+  if (deployOwner instanceof HTMLInputElement && !deployOwner.value && account) deployOwner.value = account;
   renderConnection();
+  await refreshCreateXAvailability();
   await refreshContractState();
 }
 
@@ -1215,21 +1545,19 @@ function wireProviderEvents(): void {
 }
 
 function initialize(): void {
-  contractAddressElement.textContent = CONTRACT_ADDRESS ?? "Not configured";
-  if (CONTRACT_ADDRESS) {
-    contractAddressElement.title = CONTRACT_ADDRESS;
-  } else {
-    setNotice(configNotice, "This UI has no contract address. Set VITE_TOKEN_ADDRESS in .env and rebuild before using it.", "warning");
-    addActivity("Contract address is not configured", "warning");
+  renderContractAddress();
+  if (!activeContractAddress) {
+    setNotice(configNotice, "No contract is configured yet. Connect a wallet and use Deploy Token to create one, or set VITE_TOKEN_ADDRESS and rebuild.", "warning");
+    addActivity("Contract address is not configured; deploy mode is available", "warning");
   }
 
   copyAddressButton.addEventListener("click", async () => {
-    if (!CONTRACT_ADDRESS) {
-      setStatus("There is no configured contract address to copy.", "warning");
+    if (!activeContractAddress) {
+      setStatus("There is no token address to copy.", "warning");
       return;
     }
     try {
-      await navigator.clipboard.writeText(CONTRACT_ADDRESS);
+      await navigator.clipboard.writeText(activeContractAddress);
       setStatus("Contract address copied.", "success");
     } catch {
       setStatus("Clipboard access was denied by the browser.", "warning");
@@ -1262,6 +1590,7 @@ function initialize(): void {
   });
 
   readClient = createReadClient(selectedChainId);
+  restoreSessionDeployment(selectedChainId);
   if (window.ethereum) {
     registerWallet({ id: "injected", provider: window.ethereum, name: "Browser wallet" });
   }
@@ -1277,17 +1606,19 @@ function initialize(): void {
 
   attachReadHandlers();
   attachPublicHandlers();
+  attachDeployHandlers();
   wireProviderEvents();
   renderWalletOptions();
   renderConnection();
+  void refreshCreateXAvailability();
   updateFormAvailability();
 
   if (!provider) {
     const walletMessage = "No injected wallet detected. Read-only calls use the selected network's public RPC; connect a wallet to send transactions.";
-    const message = CONTRACT_ADDRESS
+    const message = activeContractAddress
       ? walletMessage
-      : `Set VITE_TOKEN_ADDRESS in .env and rebuild. ${walletMessage}`;
-    setNotice(configNotice, message, CONTRACT_ADDRESS ? "info" : "warning");
+      : `Deploy a token from the Deploy panel, or set VITE_TOKEN_ADDRESS in .env and rebuild. ${walletMessage}`;
+    setNotice(configNotice, message, activeContractAddress ? "info" : "warning");
   }
 
   if (provider) {

@@ -165,3 +165,42 @@ test("cross-chain transfer without gas prepayment skips the gas call", async ({ 
 
   await expect(page.locator("#status-notice")).toHaveText("Cross-chain transfer confirmed.", { timeout: 30_000 });
 });
+
+test("deploys from the browser wallet with Forge-identical bytecode", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#deploy-form button[type=submit]")).toBeEnabled();
+
+  await page.locator("#deploy-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Token deployment confirmed.", { timeout: 30_000 });
+
+  const result = await page.locator("#deploy-result").textContent();
+  const match = result?.match(/Address: (0x[a-fA-F0-9]{40})/);
+  expect(match).not.toBeNull();
+  const deployedAddress = match?.[1];
+  if (!deployedAddress) throw new Error("The deploy result did not contain an address.");
+
+  const artifact = JSON.parse(readFileSync(path.resolve(here, "../../out/Token.sol/Token.json"), "utf8")) as {
+    deployedBytecode: { object: string };
+  };
+  async function rpc(method: string, params: unknown[]): Promise<string> {
+    const response = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method, params }),
+    });
+    const body = await response.json() as { result?: string; error?: { message?: string } };
+    if (body.error) throw new Error(body.error.message ?? "RPC request failed");
+    return body.result ?? "";
+  }
+
+  const browserCode = await rpc("eth_getCode", [deployedAddress, "latest"]);
+  const forgeCode = await rpc("eth_getCode", [loadDeployment().address, "latest"]);
+  expect(browserCode.toLowerCase()).toBe(artifact.deployedBytecode.object.toLowerCase());
+  expect(browserCode.toLowerCase()).toBe(forgeCode.toLowerCase());
+
+  await page.locator("#use-deployment-button").click();
+  await expect(page.locator("#contract-address")).toHaveText(deployedAddress);
+  await expect(page.locator("#token-name")).toHaveText("GoatCoin");
+});
