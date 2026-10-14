@@ -69,7 +69,7 @@ npm run build
 npm run preview
 ```
 
-The UI supports injected EIP-1193 wallets and EIP-6963 multi-wallet discovery. It reads token metadata, balances, allowances, and cross-chain links, and provides forms for every public transaction on `Token`: ERC-20 transfers/approvals, deposits and withdrawals, cross-chain transfers, and the ERC-7786 `receiveMessage` gateway entrypoint. Owner-only controls (`addChain`, margin management, ownership transfer, and ownership renunciation) are rendered only after the connected account matches `owner()` on-chain; they are not shown to other accounts. `receiveMessage` is expected to revert for ordinary wallets that are not authorized gateways.
+The UI supports injected EIP-1193 wallets and EIP-6963 multi-wallet discovery. It reads token metadata, balances, allowances, and cross-chain links, and provides forms for every public transaction on `Token`: ERC-20 transfers/approvals, deposits and withdrawals, cross-chain transfers, and the ERC-7786 `receiveMessage` gateway entrypoint. Cross-chain forms take a destination chain and recipient, rebuild the exact Axelar `callContract` payload, and can chain a `payNativeGasForContractCall` to the Axelar gas service so destination execution is prepaid (overridable via `VITE_GAS_SERVICE_ADDRESS`). Owner-only controls (`addChain`, margin management, ownership transfer, and ownership renunciation) are rendered only after the connected account matches `owner()` on-chain; they are not shown to other accounts. `receiveMessage` is expected to revert for ordinary wallets that are not authorized gateways.
 
 ## Browser tests
 

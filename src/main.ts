@@ -2,11 +2,14 @@ import {
   createPublicClient,
   createWalletClient,
   custom,
+  encodeAbiParameters,
   formatUnits,
   getAddress,
   http,
   isAddress,
+  parseEther,
   parseUnits,
+  zeroAddress,
   type Address,
   type EIP1193Provider,
   type Hash,
@@ -14,10 +17,12 @@ import {
   type PublicClient,
   type WalletClient,
 } from "viem";
-import { tokenAbi } from "./abi";
+import { axelarAdapterAbi, axelarGasServiceAbi, tokenAbi } from "./abi";
+import { formatEvmV1 } from "./interop";
 import {
   CONTRACT_ADDRESS,
   DEFAULT_CHAIN_ID,
+  GAS_SERVICE_ADDRESS,
   SUPPORTED_CHAINS,
   getRpcUrl,
   getSupportedChain,
@@ -208,17 +213,23 @@ app.innerHTML = `
           </form>
           <form class="action-card" id="crosschain-form" data-write-form>
             <div class="card-heading"><h3>Cross-chain transfer</h3><span class="function-name">crosschainTransfer</span></div>
-            <p class="field-help">Use a full ERC-7786 interoperable address encoded as bytes.</p>
-            <label>Destination bytes <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
+            <p class="field-help">Bridges via the chain's ERC-7786 gateway. Destination execution needs prepaid Axelar gas.</p>
+            <label>Destination chain ID <input name="destChain" type="text" inputmode="numeric" list="chain-options" placeholder="10" autocomplete="off" required /></label>
+            <label>Recipient <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
             <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+            <label class="checkbox-label"><input name="payGas" type="checkbox" checked /> Prepay destination gas (Axelar)</label>
+            <label class="gas-amount">Gas amount (native) <input name="gasAmount" type="text" inputmode="decimal" placeholder="0.0005" autocomplete="off" /></label>
             <button class="button button-primary" type="submit">Send cross-chain</button>
           </form>
           <form class="action-card" id="crosschain-from-form" data-write-form>
             <div class="card-heading"><h3>Cross-chain from</h3><span class="function-name">crosschainTransferFrom</span></div>
             <p class="field-help">Requires allowance from the source account.</p>
             <label>From <input name="from" type="text" placeholder="0x…" autocomplete="off" required /></label>
-            <label>Destination bytes <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
+            <label>Destination chain ID <input name="destChain" type="text" inputmode="numeric" list="chain-options" placeholder="10" autocomplete="off" required /></label>
+            <label>Recipient <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
             <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+            <label class="checkbox-label"><input name="payGas" type="checkbox" checked /> Prepay destination gas (Axelar)</label>
+            <label class="gas-amount">Gas amount (native) <input name="gasAmount" type="text" inputmode="decimal" placeholder="0.0005" autocomplete="off" /></label>
             <button class="button button-primary" type="submit">Send from</button>
           </form>
           <form class="action-card" id="receive-message-form" data-write-form>
@@ -247,6 +258,8 @@ app.innerHTML = `
         </ol>
       </section>
     </main>
+
+    <datalist id="chain-options"></datalist>
 
     <footer class="site-footer">
       <span>Vite · TypeScript · Vanilla HTML</span>
@@ -419,6 +432,24 @@ function parseAddress(value: string, label: string): Address {
   return getAddress(value);
 }
 
+function parseChainId(value: string): number {
+  if (!/^\d+$/.test(value)) throw new Error("Destination chain must be a positive chain id.");
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Destination chain must be a positive chain id.");
+  if (chainId !== undefined && id === chainId) throw new Error("Destination must be a different chain.");
+  return id;
+}
+
+function getCheckbox(form: HTMLFormElement, name: string): boolean {
+  const field = form.elements.namedItem(name);
+  return field instanceof HTMLInputElement && field.checked;
+}
+
+function getOptionalInput(form: HTMLFormElement, name: string): string {
+  const field = form.elements.namedItem(name);
+  return field instanceof HTMLInputElement ? field.value.trim() : "";
+}
+
 function parseUint(value: string, label: string): bigint {
   if (!/^\d+$/.test(value)) throw new Error(`${label} must be a non-negative integer.`);
   return BigInt(value);
@@ -482,6 +513,88 @@ function assertWriteReady(): { client: WriteClient; sender: Address } {
   return { client: walletClient, sender: account };
 }
 
+type GasPayment = {
+  adapter: Address;
+  destinationChain: string;
+  destinationAdapter: string;
+  payload: Hex;
+};
+
+/**
+ * Rebuilds the exact Axelar callContract parameters the adapter emits for a given
+ * cross-chain transfer. Axelar matches gas payments to messages by
+ * (sender, destinationChain, destinationContractAddress, payloadHash), so the payload
+ * must be byte-identical to the real transfer's payload.
+ */
+async function buildGasPayment(
+  destChainId: number,
+  from: Address,
+  to: Hex,
+  recipient: Address,
+  amount: bigint,
+): Promise<GasPayment> {
+  const client = getConfiguredClient();
+  if (!chainId) throw new Error("Wallet chain is unknown.");
+  const chainOnly = formatEvmV1(destChainId);
+
+  const [gateway] = await client.readContract({
+    address: CONTRACT_ADDRESS as Address,
+    abi: tokenAbi,
+    functionName: "getLink",
+    args: [chainOnly],
+  });
+  if (!gateway || gateway === zeroAddress) {
+    throw new Error(`No cross-chain link to chain ${destChainId} is registered on this token.`);
+  }
+
+  let destinationChain: string;
+  let destinationAdapter: string;
+  try {
+    destinationChain = await client.readContract({
+      address: gateway,
+      abi: axelarAdapterAbi,
+      functionName: "getAxelarChain",
+      args: [chainOnly],
+    });
+    const remoteGateway = await client.readContract({
+      address: gateway,
+      abi: axelarAdapterAbi,
+      functionName: "getRemoteGateway",
+      args: [chainOnly],
+    });
+    destinationAdapter = getAddress(`0x${remoteGateway.slice(-40)}`);
+  } catch {
+    throw new Error("The link gateway for that chain is not the Axelar adapter; gas prepayment is unavailable.");
+  }
+
+  // Mirrors BridgeFungible._crosschainTransfer: abi.encode(senderIA, addrBytes20, amount)
+  const tokenPayload = encodeAbiParameters(
+    [{ type: "bytes" }, { type: "bytes" }, { type: "uint256" }],
+    [formatEvmV1(chainId, from), recipient, amount],
+  );
+  // Mirrors AxelarGatewayAdapter.sendMessage: abi.encode(senderIA, recipientIA, tokenPayload)
+  const payload = encodeAbiParameters(
+    [{ type: "bytes" }, { type: "bytes" }, { type: "bytes" }],
+    [formatEvmV1(chainId, CONTRACT_ADDRESS as Address), to, tokenPayload],
+  );
+  return { adapter: gateway, destinationChain, destinationAdapter, payload };
+}
+
+function submitGasPayment(payment: GasPayment, gasEth: string): Promise<Hash> {
+  const { client, sender } = assertWriteReady();
+  const value = parseEther(gasEth || "0.0005");
+  if (value <= 0n) throw new Error("Gas amount must be a positive native-token value.");
+  return client.writeContract({
+    address: GAS_SERVICE_ADDRESS,
+    abi: axelarGasServiceAbi,
+    functionName: "payNativeGasForContractCall",
+    args: [payment.adapter, payment.destinationChain, payment.destinationAdapter, payment.payload, sender],
+    account: sender,
+    chain: getSupportedChain(chainId),
+    value,
+  });
+}
+
 async function writeContract(
   functionName: string,
   args: readonly unknown[],
@@ -507,7 +620,7 @@ async function runTransaction(
   form: HTMLFormElement,
   description: string,
   action: () => Promise<Hash>,
-): Promise<void> {
+): Promise<boolean> {
   const submit = form.querySelector<HTMLButtonElement>("button[type=submit]");
   if (submit) {
     submit.disabled = true;
@@ -524,10 +637,12 @@ async function runTransaction(
     setStatus(`${description} confirmed.`, "success");
     addActivity(`${description} confirmed`, "success");
     await refreshContractState();
+    return true;
   } catch (error) {
     const message = getErrorMessage(error);
     setStatus(message, "error");
     addActivity(`${description} failed: ${message}`, "error");
+    return false;
   } finally {
     if (submit) {
       submit.disabled = false;
@@ -542,7 +657,7 @@ function updateFormAvailability(): void {
   const canWrite = Boolean(CONTRACT_ADDRESS && walletClient && account && contractStateReady && getSupportedChain(chainId));
   document.querySelectorAll<HTMLFormElement>("[data-write-form]").forEach((form) => {
     form.querySelectorAll<HTMLInputElement>("input").forEach((input) => {
-      input.disabled = !canWrite;
+      input.disabled = !canWrite || (input.name === "gasAmount" && !getCheckbox(form, "payGas"));
     });
     const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
     if (button) button.disabled = !canWrite;
@@ -852,20 +967,58 @@ function attachPublicHandlers(): void {
   formById("crosschain-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = formById("crosschain-form");
-    await runTransaction(form, "Cross-chain transfer", () => writeContract("crosschainTransfer", [
-      parseBytes(getInput(form, "to"), "Destination bytes"),
-      parseTokenAmount(getInput(form, "amount")),
-    ]));
+    let gas: { payment: GasPayment; gasEth: string } | undefined;
+    try {
+      const { sender } = assertWriteReady();
+      const amount = parseTokenAmount(getInput(form, "amount"));
+      const destChainId = parseChainId(getInput(form, "destChain"));
+      const recipient = parseAddress(getInput(form, "to"), "Recipient");
+      const to = formatEvmV1(destChainId, recipient);
+      if (getCheckbox(form, "payGas")) {
+        gas = { payment: await buildGasPayment(destChainId, sender, to, recipient, amount), gasEth: getOptionalInput(form, "gasAmount") };
+      }
+      const sent = await runTransaction(form, "Cross-chain transfer", () => writeContract("crosschainTransfer", [to, amount]));
+      if (sent && gas) {
+        await runTransaction(form, "Destination gas payment", () => submitGasPayment(gas!.payment, gas!.gasEth));
+      }
+    } catch (error) {
+      const message = getErrorMessage(error);
+      setStatus(message, "error");
+      addActivity(`Cross-chain transfer failed: ${message}`, "error");
+    }
   });
 
   formById("crosschain-from-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = formById("crosschain-from-form");
-    await runTransaction(form, "Cross-chain transfer from", () => writeContract("crosschainTransferFrom", [
-      parseAddress(getInput(form, "from"), "Source"),
-      parseBytes(getInput(form, "to"), "Destination bytes"),
-      parseTokenAmount(getInput(form, "amount")),
-    ]));
+    let gas: { payment: GasPayment; gasEth: string } | undefined;
+    try {
+      assertWriteReady();
+      const from = parseAddress(getInput(form, "from"), "Source");
+      const amount = parseTokenAmount(getInput(form, "amount"));
+      const destChainId = parseChainId(getInput(form, "destChain"));
+      const recipient = parseAddress(getInput(form, "to"), "Recipient");
+      const to = formatEvmV1(destChainId, recipient);
+      if (getCheckbox(form, "payGas")) {
+        gas = { payment: await buildGasPayment(destChainId, from, to, recipient, amount), gasEth: getOptionalInput(form, "gasAmount") };
+      }
+      const sent = await runTransaction(form, "Cross-chain transfer from", () => writeContract("crosschainTransferFrom", [from, to, amount]));
+      if (sent && gas) {
+        await runTransaction(form, "Destination gas payment", () => submitGasPayment(gas!.payment, gas!.gasEth));
+      }
+    } catch (error) {
+      const message = getErrorMessage(error);
+      setStatus(message, "error");
+      addActivity(`Cross-chain transfer failed: ${message}`, "error");
+    }
+  });
+
+  ["crosschain-form", "crosschain-from-form"].forEach((id) => {
+    const form = formById(id);
+    const checkbox = form.elements.namedItem("payGas");
+    if (checkbox instanceof HTMLInputElement) {
+      checkbox.addEventListener("change", updateFormAvailability);
+    }
   });
 
   formById("receive-message-form").addEventListener("submit", async (event) => {
@@ -1114,6 +1267,14 @@ function initialize(): void {
   }
   window.addEventListener("eip6963:announceProvider", handleAnnounceProvider);
   window.dispatchEvent(new Event("eip6963:requestProvider"));
+  const chainOptions = byId<HTMLDataListElement>("chain-options");
+  for (const chain of SUPPORTED_CHAINS) {
+    const option = document.createElement("option");
+    option.value = String(chain.id);
+    option.label = chain.name;
+    chainOptions.append(option);
+  }
+
   attachReadHandlers();
   attachPublicHandlers();
   wireProviderEvents();

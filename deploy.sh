@@ -18,12 +18,12 @@ GAS_WAIT_SECS="${GAS_WAIT_SECS:-1200}"
 POLL_SECS=15
 NO_BROWSER="${NO_BROWSER:-0}"
 
-# name|chainId|relay-slug|WETH|USDC
+# name|chainId|relay-slug (WETH/USDC margin addresses live in script/Deploy.s.sol)
 CHAIN_CONFIGS=(
-  "mainnet|1|ethereum|0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2|0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
-  "optimism|10|optimism|0x4200000000000000000000000000000000000006|0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"
-  "arbitrum|42161|arbitrum|0x82aF49447D8a07e3bd95BD0d56f35241523fBab1|0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
-  "base|8453|base|0x4200000000000000000000000000000000000006|0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+  "mainnet|1|ethereum"
+  "optimism|10|optimism"
+  "arbitrum|42161|arbitrum"
+  "base|8453|base"
 )
 
 field() { echo "$1" | cut -d'|' -f"$2"; }
@@ -95,17 +95,17 @@ ensure_gas() {
 }
 
 deploy() {
-  local name=$1 chain_id=$2 slug=$3 weth=$4 usdc=$5
+  local name=$1 chain_id=$2 slug=$3
   ensure_gas "$name" "$chain_id" "$slug"
   echo "[$name] deploying…"
-  WETH_ADDR="$weth" USDC_ADDR="$usdc" forge script script/Deploy.s.sol \
+  forge script script/Deploy.s.sol \
     --broadcast \
     --verify \
     --rpc-url "$name" --browser
 }
 
 for cfg in "${CHAIN_CONFIGS[@]}"; do
-  deploy "$(field "$cfg" 1)" "$(field "$cfg" 2)" "$(field "$cfg" 3)" "$(field "$cfg" 4)" "$(field "$cfg" 5)"
+  deploy "$(field "$cfg" 1)" "$(field "$cfg" 2)" "$(field "$cfg" 3)"
 done
 
 echo "All chains deployed."

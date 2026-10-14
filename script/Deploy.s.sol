@@ -35,16 +35,43 @@ contract DeployScript is Script {
         uint256 chainId;
         string axelarId;
         address axelarGateway;
+        address weth;
+        address usdc;
     }
 
-    /// @notice Production deploy targets, with Axelar contract addresses from
-    /// https://github.com/axelarnetwork/axelar-contract-deployments (axelar-chains-config/info/mainnet.json).
+    /// @notice Production deploy targets. Axelar addresses from
+    /// https://github.com/axelarnetwork/axelar-contract-deployments (axelar-chains-config/info/mainnet.json);
+    /// WETH/USDC are the canonical per-chain addresses.
     function chains() internal pure returns (ChainConfig[] memory all) {
         all = new ChainConfig[](4);
-        all[0] = ChainConfig(1, "Ethereum", 0x4F4495243837681061C4743b74B3eEdf548D56A5);
-        all[1] = ChainConfig(10, "optimism", 0xe432150cce91c13a887f7D836923d5597adD8E31);
-        all[2] = ChainConfig(42161, "arbitrum", 0xe432150cce91c13a887f7D836923d5597adD8E31);
-        all[3] = ChainConfig(8453, "base", 0xe432150cce91c13a887f7D836923d5597adD8E31);
+        all[0] = ChainConfig(
+            1,
+            "Ethereum",
+            0x4F4495243837681061C4743b74B3eEdf548D56A5,
+            0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+            0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48
+        );
+        all[1] = ChainConfig(
+            10,
+            "optimism",
+            0xe432150cce91c13a887f7D836923d5597adD8E31,
+            0x4200000000000000000000000000000000000006,
+            0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85
+        );
+        all[2] = ChainConfig(
+            42161,
+            "arbitrum",
+            0xe432150cce91c13a887f7D836923d5597adD8E31,
+            0x82aF49447D8a07e3bd95BD0d56f35241523fBab1,
+            0xaf88d065e77c8cC2239327C5EDb3A432268e5831
+        );
+        all[3] = ChainConfig(
+            8453,
+            "base",
+            0xe432150cce91c13a887f7D836923d5597adD8E31,
+            0x4200000000000000000000000000000000000006,
+            0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
+        );
     }
 
     function currentChain() internal view returns (ChainConfig memory) {
@@ -123,8 +150,8 @@ contract DeployScript is Script {
             goatcoin.addChain(address(adapter), remote.chainId);
         }
 
-        goatcoin.addMargin(IERC20(vm.envAddress("WETH_ADDR")), 3);
-        goatcoin.addMargin(IERC20(vm.envAddress("USDC_ADDR")), 2);
+        goatcoin.addMargin(IERC20(local.weth), 3);
+        goatcoin.addMargin(IERC20(local.usdc), 2);
 
         vm.stopBroadcast();
         console.log("token:", address(goatcoin));

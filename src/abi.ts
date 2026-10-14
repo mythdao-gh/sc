@@ -210,3 +210,38 @@ export const tokenAbi = [
     outputs: [{ name: "", type: "bytes4" }],
   },
 ] as const satisfies Abi;
+
+/** The subset of OpenZeppelin's AxelarGatewayAdapter the UI reads to prepare gas payments. */
+export const axelarAdapterAbi = [
+  {
+    type: "function",
+    name: "getAxelarChain",
+    stateMutability: "view",
+    inputs: [{ name: "input", type: "bytes" }],
+    outputs: [{ name: "output", type: "string" }],
+  },
+  {
+    type: "function",
+    name: "getRemoteGateway",
+    stateMutability: "view",
+    inputs: [{ name: "chain", type: "bytes" }],
+    outputs: [{ name: "", type: "bytes" }],
+  },
+] as const satisfies Abi;
+
+/** AxelarGasService — prepays destination-chain execution for a callContract message. */
+export const axelarGasServiceAbi = [
+  {
+    type: "function",
+    name: "payNativeGasForContractCall",
+    stateMutability: "payable",
+    inputs: [
+      { name: "sender", type: "address" },
+      { name: "destinationChain", type: "string" },
+      { name: "destinationContractAddress", type: "string" },
+      { name: "payload", type: "bytes" },
+      { name: "refundAddress", type: "address" },
+    ],
+    outputs: [],
+  },
+] as const satisfies Abi;

@@ -1,6 +1,17 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
 const rpcUrl = "http://127.0.0.1:8545";
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+type Deployment = { address: string; owner: string; adapter: string; gasService: string };
+
+/** The webServer (tests/e2e/server.mjs) writes this after deploying; read lazily per test. */
+function loadDeployment(): Deployment {
+  return JSON.parse(readFileSync(path.resolve(here, "../.e2e/deployment.json"), "utf8")) as Deployment;
+}
 const owner = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 const recipient = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
@@ -96,12 +107,61 @@ test("executes a token transfer against Anvil", async ({ page }) => {
   await page.getByRole("button", { name: "Connect wallet" }).click();
   await expect(page.locator("#owner-panel")).toBeVisible();
 
+  // Keep most of the supply on the owner for the later cross-chain tests.
   await page.locator("#transfer-form input[name=to]").fill(recipient);
-  await page.locator("#transfer-form input[name=amount]").fill("1");
+  await page.locator("#transfer-form input[name=amount]").fill("0.1");
   await page.locator("#transfer-form button[type=submit]").click();
   await expect(page.locator("#status-notice")).toHaveText("Transfer confirmed.", { timeout: 30_000 });
 
   await page.locator("#balance-form input[name=account]").fill(recipient);
   await page.locator("#balance-form button[type=submit]").click();
-  await expect(page.locator("#balance-result")).toContainText("1 GOAT");
+  await expect(page.locator("#balance-result")).toContainText("0.1 GOAT");
+});
+
+test("cross-chain transfer prepays Axelar destination gas", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeVisible();
+
+  await page.locator("#crosschain-form input[name=destChain]").fill("2");
+  await page.locator("#crosschain-form input[name=to]").fill(recipient);
+  await page.locator("#crosschain-form input[name=amount]").fill("0.5");
+  await page.locator("#crosschain-form input[name=gasAmount]").fill("0.0001");
+  await page.locator("#crosschain-form button[type=submit]").click();
+
+  await expect(page.locator("#status-notice")).toHaveText("Destination gas payment confirmed.", { timeout: 60_000 });
+
+  // The mock gas service must have received the payment with the adapter as sender.
+  const { gasService, adapter } = loadDeployment();
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_getLogs",
+      params: [{ address: gasService }],
+    }),
+  });
+  const body = await response.json();
+  expect(body.result.length).toBeGreaterThan(0);
+  // topics[1] is the indexed sender: the link adapter, not the user.
+  expect(body.result[0].topics[1].toLowerCase()).toContain(adapter.slice(2).toLowerCase());
+});
+
+test("cross-chain transfer without gas prepayment skips the gas call", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeVisible();
+
+  await page.locator("#crosschain-form input[name=destChain]").fill("2");
+  await page.locator("#crosschain-form input[name=to]").fill(recipient);
+  await page.locator("#crosschain-form input[name=amount]").fill("0.1");
+  await page.locator("#crosschain-form input[name=payGas]").uncheck();
+  await expect(page.locator("#crosschain-form input[name=gasAmount]")).toBeDisabled();
+  await page.locator("#crosschain-form button[type=submit]").click();
+
+  await expect(page.locator("#status-notice")).toHaveText("Cross-chain transfer confirmed.", { timeout: 30_000 });
 });

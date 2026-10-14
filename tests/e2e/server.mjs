@@ -33,26 +33,42 @@ async function waitForAnvil() {
   throw new Error("Anvil did not start on http://127.0.0.1:8545");
 }
 
+function loadArtifact(fileName, contractName = fileName) {
+  return JSON.parse(readFileSync(path.join(root, `out/${fileName}.sol/${contractName}.json`), "utf8"));
+}
+
+async function deployArtifact(walletClient, publicClient, artifact, args = []) {
+  const hash = await walletClient.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode.object, args });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (!receipt.contractAddress) throw new Error("Anvil deployment did not return a contract address");
+  return receipt.contractAddress;
+}
+
 async function deployToken() {
   execFileSync("forge", ["build"], { cwd: root, stdio: "inherit" });
-  const artifact = JSON.parse(readFileSync(path.join(root, "out/Token.sol/Token.json"), "utf8"));
+  const artifact = loadArtifact("Token");
   const account = privateKeyToAccount(anvilPrivateKey);
   const publicClient = createPublicClient({ chain: anvil, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account, chain: anvil, transport: http(rpcUrl) });
-  const hash = await walletClient.deployContract({
+  const address = await deployArtifact(walletClient, publicClient, artifact, [account.address, "GoatCoin", "GOAT"]);
+
+  // Wire a mock Axelar adapter + gas service so the UI's cross-chain + gas flow is testable.
+  const adapter = await deployArtifact(walletClient, publicClient, loadArtifact("MockAxelar", "MockAxelarAdapter"));
+  const gasService = await deployArtifact(walletClient, publicClient, loadArtifact("MockAxelar", "MockGasService"));
+  const linkHash = await walletClient.writeContract({
+    address,
     abi: artifact.abi,
-    bytecode: artifact.bytecode.object,
-    args: [account.address, "GoatCoin", "GOAT"],
+    functionName: "addChain",
+    args: [adapter, 2n],
   });
-  const receipt = await publicClient.waitForTransactionReceipt({ hash });
-  if (!receipt.contractAddress) throw new Error("Anvil deployment did not return a contract address");
+  await publicClient.waitForTransactionReceipt({ hash: linkHash });
 
   mkdirSync(path.join(root, "tests/.e2e"), { recursive: true });
   writeFileSync(
     path.join(root, "tests/.e2e/deployment.json"),
-    JSON.stringify({ address: receipt.contractAddress, owner: account.address }, null, 2),
+    JSON.stringify({ address, owner: account.address, adapter, gasService }, null, 2),
   );
-  return receipt.contractAddress;
+  return { address, gasService };
 }
 
 const anvilProcess = spawn("anvil", ["--host", "127.0.0.1", "--port", "8545", "--chain-id", "31337", "--accounts", "10", "--silent"], {
@@ -75,12 +91,13 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 
 try {
   await waitForAnvil();
-  const address = await deployToken();
+  const { address, gasService } = await deployToken();
   viteProcess = spawn("npm", ["run", "dev", "--", "--host", "127.0.0.1"], {
     cwd: root,
     env: {
       ...process.env,
       VITE_TOKEN_ADDRESS: address,
+      VITE_GAS_SERVICE_ADDRESS: gasService,
       VITE_CHAIN_IDS: "31337",
       VITE_DEFAULT_CHAIN_ID: "31337",
       VITE_RPC_URL_ANVIL: rpcUrl,

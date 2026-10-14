@@ -15,6 +15,13 @@ export const CONTRACT_ADDRESS: Address | undefined =
     ? getAddress(configuredAddress)
     : undefined;
 
+/** AxelarGasService is deployed at this address on every supported chain
+ * (axelar-chains-config/info/mainnet.json); VITE_GAS_SERVICE_ADDRESS overrides it for tests. */
+const configuredGasService = (import.meta.env.VITE_GAS_SERVICE_ADDRESS ?? "").trim();
+export const GAS_SERVICE_ADDRESS: Address = isAddress(configuredGasService)
+  ? getAddress(configuredGasService)
+  : "0x2d5d7d31F671F86C782533cc367F14109a082712";
+
 /** These are the networks used by script/Deploy.s.sol. The CreateX salt and
  * constructor arguments make CONTRACT_ADDRESS identical on each one. */
 export const DEPLOYED_CHAINS = [mainnet, optimism, arbitrum, base] as const;
