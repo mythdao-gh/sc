@@ -8,7 +8,285 @@
     <title>Token dashboard</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="page-shell">
+        <header class="site-header">
+          <a class="brand" href="/" aria-label="Token dashboard home">
+            <span class="brand-mark">G</span>
+            <span>
+              <span class="brand-name" id="brand-name">Token dashboard</span>
+              <span class="brand-subtitle">Cross-chain ERC-20 control room</span>
+            </span>
+          </a>
+          <div class="header-actions">
+            <label class="wallet-control" for="wallet-select">
+              <span>Wallet</span>
+              <select id="wallet-select" aria-label="Select wallet"></select>
+            </label>
+            <label class="network-control" for="network-select">
+              <span>Network</span>
+              <select id="network-select" aria-label="Select deployed network"></select>
+            </label>
+            <span class="network-pill" id="network-pill">Wallet not connected</span>
+            <button class="button button-primary" id="connect-button" type="button">Connect wallet</button>
+          </div>
+        </header>
+
+        <main>
+          <section class="hero">
+            <div>
+              <p class="eyebrow">On-chain token operations</p>
+              <h1>One clear view of your token.</h1>
+              <p class="hero-copy">Read the deployed contract, manage balances, and send transactions from the wallet you choose.</p>
+            </div>
+            <div class="contract-chip">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span>
+                <span class="chip-label">Deterministic contract</span>
+                <code id="contract-address">Not configured</code>
+              </span>
+              <button class="icon-button" id="copy-address" type="button" aria-label="Copy contract address" title="Copy contract address">⧉</button>
+            </div>
+          </section>
+
+          <div class="notice hidden" id="config-notice" role="status"></div>
+          <div class="notice hidden" id="chain-notice" role="status"></div>
+          <div class="notice hidden" id="status-notice" role="status" aria-live="polite"></div>
+
+          <section class="stats-grid" aria-label="Token summary">
+            <article class="stat-card stat-card-accent">
+              <span class="stat-label">Token</span>
+              <strong class="stat-value" id="token-name">—</strong>
+              <span class="stat-detail" id="token-symbol">Connect a wallet to read the contract</span>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Total supply</span>
+              <strong class="stat-value" id="total-supply">—</strong>
+              <span class="stat-detail" id="token-decimals">Decimals: —</span>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Your balance</span>
+              <strong class="stat-value" id="account-balance">—</strong>
+              <span class="stat-detail" id="account-address">No wallet connected</span>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Contract owner</span>
+              <strong class="stat-value mono" id="owner-address">—</strong>
+              <span class="stat-detail" id="owner-status">Ownership is checked on-chain</span>
+            </article>
+          </section>
+
+          <section class="panel" aria-labelledby="read-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Read-only calls</p>
+                <h2 id="read-heading">Inspect the contract</h2>
+              </div>
+              <span class="section-kicker">No gas required</span>
+            </div>
+            <div class="form-grid form-grid-three">
+              <form class="action-card" id="balance-form" data-read-form>
+                <div class="card-heading"><h3>Balance</h3><span class="function-name">balanceOf</span></div>
+                <label>Account <input name="account" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-secondary" type="submit">Read balance</button>
+                <output class="form-result" id="balance-result" aria-live="polite">—</output>
+              </form>
+              <form class="action-card" id="allowance-form" data-read-form>
+                <div class="card-heading"><h3>Allowance</h3><span class="function-name">allowance</span></div>
+                <label>Token owner <input name="owner" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Spender <input name="spender" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-secondary" type="submit">Read allowance</button>
+                <output class="form-result" id="allowance-result" aria-live="polite">—</output>
+              </form>
+              <form class="action-card" id="link-form" data-read-form>
+                <div class="card-heading"><h3>Cross-chain link</h3><span class="function-name">getLink</span></div>
+                <label>Chain identifier <input name="chain" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-secondary" type="submit">Read link</button>
+                <output class="form-result result-stack" id="link-result" aria-live="polite">—</output>
+              </form>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="public-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Wallet transactions</p>
+                <h2 id="public-heading">Public token actions</h2>
+              </div>
+              <span class="section-kicker">Requires a connected wallet</span>
+            </div>
+            <div class="form-grid form-grid-three">
+              <form class="action-card" id="approve-form" data-write-form>
+                <div class="card-heading"><h3>Approve spender</h3><span class="function-name">approve</span></div>
+                <label>Spender <input name="spender" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+                <button class="button button-primary" type="submit">Approve</button>
+              </form>
+              <form class="action-card" id="transfer-form" data-write-form>
+                <div class="card-heading"><h3>Transfer tokens</h3><span class="function-name">transfer</span></div>
+                <label>Recipient <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+                <button class="button button-primary" type="submit">Transfer</button>
+              </form>
+              <form class="action-card" id="transfer-from-form" data-write-form>
+                <div class="card-heading"><h3>Transfer from</h3><span class="function-name">transferFrom</span></div>
+                <label>From <input name="from" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>To <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+                <button class="button button-primary" type="submit">Transfer from</button>
+              </form>
+              <form class="action-card" id="deposit-form" data-write-form>
+                <div class="card-heading"><h3>Deposit underlying</h3><span class="function-name">deposit</span></div>
+                <p class="field-help">Amount uses the underlying token's base units. Approve this contract first.</p>
+                <label>Underlying token <input name="token" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="numeric" placeholder="0" required /></label>
+                <label>Target <input name="target" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Source <input name="src" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-primary" type="submit">Deposit</button>
+              </form>
+              <form class="action-card" id="withdraw-form" data-write-form>
+                <div class="card-heading"><h3>Withdraw underlying</h3><span class="function-name">widthdraw</span></div>
+                <p class="field-help">The contract spells this function <code>widthdraw</code>; amount is in token base units.</p>
+                <label>Underlying token <input name="token" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="numeric" placeholder="0" required /></label>
+                <label>Target <input name="target" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-primary" type="submit">Withdraw</button>
+              </form>
+              <form class="action-card" id="withdraw-approve-form" data-write-form>
+                <div class="card-heading"><h3>Withdraw + approve</h3><span class="function-name">widthdrawApprove</span></div>
+                <p class="field-help">Burns this token and increases the target's allowance on the underlying token.</p>
+                <label>Underlying token <input name="token" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="numeric" placeholder="0" required /></label>
+                <label>Target / spender <input name="target" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-primary" type="submit">Withdraw + approve</button>
+              </form>
+              <form class="action-card" id="crosschain-form" data-write-form>
+                <div class="card-heading"><h3>Cross-chain transfer</h3><span class="function-name">crosschainTransfer</span></div>
+                <p class="field-help">Bridges via the chain's ERC-7786 gateway. Destination execution needs prepaid Axelar gas.</p>
+                <label>Destination chain ID <input name="destChain" type="text" inputmode="numeric" list="chain-options" placeholder="10" autocomplete="off" required /></label>
+                <label>Recipient <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+                <label class="checkbox-label"><input name="payGas" type="checkbox" checked /> Prepay destination gas (Axelar)</label>
+                <label class="gas-amount">Gas amount (native) <input name="gasAmount" type="text" inputmode="decimal" placeholder="0.0005" autocomplete="off" /></label>
+                <button class="button button-primary" type="submit">Send cross-chain</button>
+              </form>
+              <form class="action-card" id="crosschain-from-form" data-write-form>
+                <div class="card-heading"><h3>Cross-chain from</h3><span class="function-name">crosschainTransferFrom</span></div>
+                <p class="field-help">Requires allowance from the source account.</p>
+                <label>From <input name="from" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Destination chain ID <input name="destChain" type="text" inputmode="numeric" list="chain-options" placeholder="10" autocomplete="off" required /></label>
+                <label>Recipient <input name="to" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Amount <input name="amount" type="text" inputmode="decimal" placeholder="0.0" required /></label>
+                <label class="checkbox-label"><input name="payGas" type="checkbox" checked /> Prepay destination gas (Axelar)</label>
+                <label class="gas-amount">Gas amount (native) <input name="gasAmount" type="text" inputmode="decimal" placeholder="0.0005" autocomplete="off" /></label>
+                <button class="button button-primary" type="submit">Send from</button>
+              </form>
+              <form class="action-card" id="receive-message-form" data-write-form>
+                <div class="card-heading"><h3>Gateway message</h3><span class="function-name">receiveMessage</span></div>
+                <p class="field-help">ERC-7786 gateway callback. Direct wallet calls normally revert unless the wallet is an authorized gateway.</p>
+                <label>Receive ID <input name="receiveId" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Sender bytes <input name="sender" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Payload bytes <input name="payload" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <button class="button button-primary" type="submit">Call gateway entrypoint</button>
+              </form>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="deploy-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Deploy</p>
+                <h2 id="deploy-heading">Deploy the token from your wallet</h2>
+              </div>
+              <span class="section-kicker" id="deploy-mode">Checking CreateX…</span>
+            </div>
+            <div class="form-grid form-grid-three">
+              <form class="action-card" id="deploy-form" data-deploy-form>
+                <div class="card-heading"><h3>Deploy Token</h3><span class="function-name">CreateX · CREATE2</span></div>
+                <p class="field-help" id="deploy-explainer">With the Forge defaults, this uses the same salt and bytecode as script/Deploy.s.sol; the predicted address updates with your constructor inputs.</p>
+                <label>Owner <input name="owner" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Name <input name="name" type="text" value="GoatCoin" required /></label>
+                <label>Symbol <input name="symbol" type="text" value="GOAT" required /></label>
+                <output class="form-result" id="deploy-predicted" aria-live="polite">—</output>
+                <button class="button button-primary" type="submit">Deploy</button>
+              </form>
+              <div class="action-card">
+                <div class="card-heading"><h3>Result</h3><span class="function-name">deployment</span></div>
+                <output class="form-result result-stack" id="deploy-result" aria-live="polite">No deployment in this session.</output>
+                <div class="result-actions">
+                  <button class="button button-secondary" id="use-deployment-button" type="button" disabled>Use this deployment</button>
+                  <button class="button button-secondary" id="verify-button" type="button" disabled>Verify on Sourcify</button>
+                </div>
+                <output class="form-result" id="verify-result" aria-live="polite"></output>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel owner-panel hidden" id="owner-panel" aria-labelledby="owner-heading">
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow eyebrow-owner">Owner access</p>
+                <h2 id="owner-heading">Contract administration</h2>
+              </div>
+              <span class="owner-badge">Owner wallet verified</span>
+            </div>
+            <p class="owner-intro">These controls are shown only after the connected account matches <code>owner()</code> on-chain.</p>
+            <div class="form-grid form-grid-three">
+              <form class="action-card owner-card" id="add-chain-form" data-write-form>
+                <div class="card-heading"><h3>Register chain</h3><span class="function-name">addChain</span></div>
+                <label>Gateway <input name="gateway" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Chain ID <input name="chainId" type="text" inputmode="numeric" placeholder="1" required /></label>
+                <button class="button button-owner" type="submit">Add chain</button>
+              </form>
+              <form class="action-card owner-card" id="add-margin-form" data-write-form>
+                <div class="card-heading"><h3>Add margin</h3><span class="function-name">addMargin</span></div>
+                <label>Underlying token <input name="token" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Margin bits <input name="amount" type="text" inputmode="numeric" placeholder="3" required /></label>
+                <button class="button button-owner" type="submit">Add margin</button>
+              </form>
+              <form class="action-card owner-card" id="sub-margin-form" data-write-form>
+                <div class="card-heading"><h3>Subtract margin</h3><span class="function-name">subMargin</span></div>
+                <label>Underlying token <input name="token" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Margin bits <input name="amount" type="text" inputmode="numeric" placeholder="1" required /></label>
+                <button class="button button-owner" type="submit">Subtract margin</button>
+              </form>
+              <form class="action-card owner-card" id="transfer-owner-form" data-write-form>
+                <div class="card-heading"><h3>Transfer ownership</h3><span class="function-name">transferOwnership</span></div>
+                <label>New owner <input name="newOwner" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <p class="field-help">The current wallet will lose access after confirmation.</p>
+                <button class="button button-owner" type="submit">Transfer ownership</button>
+              </form>
+              <form class="action-card owner-card danger-card" id="renounce-form" data-write-form>
+                <div class="card-heading"><h3>Renounce ownership</h3><span class="function-name">renounceOwnership</span></div>
+                <p class="field-help">This permanently removes the owner and disables all owner-gated functions.</p>
+                <label class="checkbox-label"><input name="confirm" type="checkbox" required /> I understand this cannot be undone.</label>
+                <button class="button button-danger" type="submit">Renounce ownership</button>
+              </form>
+            </div>
+          </section>
+
+          <section class="activity-panel" aria-labelledby="activity-heading">
+            <div class="section-heading compact-heading">
+              <div>
+                <p class="eyebrow">Session log</p>
+                <h2 id="activity-heading">Recent activity</h2>
+              </div>
+              <button class="text-button" id="clear-activity" type="button">Clear</button>
+            </div>
+            <ol class="activity-list" id="activity-list">
+              <li class="empty-activity">Connect a wallet to begin.</li>
+            </ol>
+          </section>
+        </main>
+
+        <datalist id="chain-options"></datalist>
+
+        <footer class="site-footer">
+          <span>Vite · TypeScript · Vanilla HTML</span>
+          <span>Same address on every configured deployment network.</span>
+        </footer>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
