@@ -23,9 +23,11 @@ import {
   buildInitCode,
   CREATEX_ADDRESS,
   DEFAULT_TOKEN_NAME,
+  DEFAULT_TOKEN_SALT,
   DEFAULT_TOKEN_SYMBOL,
-  DEPLOY_SALT,
+  deploymentConfigFromSearch,
   predictCreateXAddress,
+  saltFromText,
 } from "./deploy";
 import {
   TOKEN_COMPILER_VERSION,
@@ -523,6 +525,7 @@ function updateDeployPreview(): void {
   const form = formById("deploy-form");
   const output = byId<HTMLOutputElement>("deploy-predicted");
   const ownerValue = getOptionalInput(form, "owner");
+  const saltText = getOptionalInput(form, "salt") || DEFAULT_TOKEN_SALT;
   const name = getOptionalInput(form, "name") || DEFAULT_TOKEN_NAME;
   const symbol = getOptionalInput(form, "symbol") || DEFAULT_TOKEN_SYMBOL;
   if (!ownerValue || !isAddress(ownerValue)) {
@@ -538,8 +541,9 @@ function updateDeployPreview(): void {
     return;
   }
   try {
+    const salt = saltFromText(saltText);
     const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, getAddress(ownerValue), name, symbol);
-    output.textContent = `Predicted address: ${predictCreateXAddress(initCode)}`;
+    output.textContent = `Predicted address: ${predictCreateXAddress(initCode, salt)}`;
   } catch (error) {
     output.textContent = getErrorMessage(error);
   }
@@ -660,6 +664,7 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
     throw new Error("Connect a wallet on a supported network before deploying.");
   }
   const owner = parseAddress(getInput(form, "owner"), "Owner");
+  const salt = saltFromText(getInput(form, "salt"));
   const name = getInput(form, "name");
   const symbol = getInput(form, "symbol");
   const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol);
@@ -677,7 +682,7 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
       address: CREATEX_ADDRESS,
       abi: createXAbi,
       functionName: "deployCreate2",
-      args: [DEPLOY_SALT, initCode],
+      args: [salt, initCode],
       account,
       chain: targetChain,
     });
@@ -709,7 +714,14 @@ function attachDeployHandlers(): void {
   const form = formById("deploy-form");
   const ownerInput = form.elements.namedItem("owner");
   if (ownerInput instanceof HTMLInputElement && account) ownerInput.value = account;
-  for (const name of ["owner", "name", "symbol"]) {
+  const urlConfig = deploymentConfigFromSearch(window.location.search);
+  const saltInput = form.elements.namedItem("salt");
+  const nameInput = form.elements.namedItem("name");
+  const symbolInput = form.elements.namedItem("symbol");
+  if (saltInput instanceof HTMLInputElement) saltInput.value = urlConfig.salt;
+  if (nameInput instanceof HTMLInputElement) nameInput.value = urlConfig.name;
+  if (symbolInput instanceof HTMLInputElement) symbolInput.value = urlConfig.symbol;
+  for (const name of ["owner", "salt", "name", "symbol"]) {
     const field = form.elements.namedItem(name);
     if (field instanceof HTMLInputElement) field.addEventListener("input", updateDeployPreview);
   }

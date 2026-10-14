@@ -205,6 +205,7 @@
                 <div class="card-heading"><h3>Deploy Token</h3><span class="function-name">CreateX · CREATE2</span></div>
                 <p class="field-help" id="deploy-explainer">With the Forge defaults, this uses the same salt and bytecode as script/Deploy.s.sol; the predicted address updates with your constructor inputs.</p>
                 <label>Owner <input name="owner" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Salt <input name="salt" type="text" value="goatcoin" autocomplete="off" required /></label>
                 <label>Name <input name="name" type="text" value="GoatCoin" required /></label>
                 <label>Symbol <input name="symbol" type="text" value="GOAT" required /></label>
                 <output class="form-result" id="deploy-predicted" aria-live="polite">—</output>

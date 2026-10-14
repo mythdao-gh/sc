@@ -168,7 +168,10 @@ test("cross-chain transfer without gas prepayment skips the gas call", async ({ 
 
 test("deploys from the browser wallet with Forge-identical bytecode", async ({ page }) => {
   await installEip6963Wallets(page);
-  await page.goto("/");
+  await page.goto("/?salt=copy-salt&name=Copy%20Token&symbol=COPY");
+  await expect(page.locator("#deploy-form input[name=salt]")).toHaveValue("copy-salt");
+  await expect(page.locator("#deploy-form input[name=name]")).toHaveValue("Copy Token");
+  await expect(page.locator("#deploy-form input[name=symbol]")).toHaveValue("COPY");
   await page.getByRole("button", { name: "Connect wallet" }).click();
   await expect(page.locator("#deploy-form button[type=submit]")).toBeEnabled();
 
@@ -202,5 +205,6 @@ test("deploys from the browser wallet with Forge-identical bytecode", async ({ p
 
   await page.locator("#use-deployment-button").click();
   await expect(page.locator("#contract-address")).toHaveText(deployedAddress);
-  await expect(page.locator("#token-name")).toHaveText("GoatCoin");
+  await expect(page.locator("#token-name")).toHaveText("Copy Token");
+  await expect(page.locator("#token-symbol")).toHaveText("COPY");
 });

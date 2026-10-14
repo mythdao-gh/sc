@@ -10,11 +10,37 @@ import {
 /** CreateX is deployed at this address on all target networks. */
 export const CREATEX_ADDRESS: Address = "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed";
 
-/** Must match script/Deploy.s.sol so browser and Forge deployments share the address. */
-export const DEPLOY_SALT: Hex = keccak256(stringToBytes("goatcoin"));
-
+/** Default values match script/Deploy.s.sol and the original dashboard deployment. */
+export const DEFAULT_TOKEN_SALT = "goatcoin";
 export const DEFAULT_TOKEN_NAME = "GoatCoin";
 export const DEFAULT_TOKEN_SYMBOL = "GOAT";
+
+export function saltFromText(value: string): Hex {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error("Salt must not be empty.");
+  if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) {
+    // SAFETY: the regex above proves this is a 32-byte 0x-prefixed hex value.
+    return trimmed as Hex;
+  }
+  return keccak256(stringToBytes(trimmed));
+}
+
+export const DEPLOY_SALT: Hex = saltFromText(DEFAULT_TOKEN_SALT);
+
+export type DeploymentUrlConfig = {
+  salt: string;
+  name: string;
+  symbol: string;
+};
+
+export function deploymentConfigFromSearch(search: string): DeploymentUrlConfig {
+  const params = new URLSearchParams(search);
+  return {
+    salt: params.get("salt")?.trim() || DEFAULT_TOKEN_SALT,
+    name: params.get("name")?.trim() || DEFAULT_TOKEN_NAME,
+    symbol: params.get("symbol")?.trim() || DEFAULT_TOKEN_SYMBOL,
+  };
+}
 
 export function buildInitCode(creationBytecode: Hex, owner: Address, name: string, symbol: string): Hex {
   return concat([

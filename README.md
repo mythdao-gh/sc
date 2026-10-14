@@ -69,7 +69,15 @@ npm run build
 npm run preview
 ```
 
-The UI supports injected EIP-1193 wallets and EIP-6963 multi-wallet discovery. It reads token metadata, balances, allowances, and cross-chain links, and provides forms for every public transaction on `Token`: ERC-20 transfers/approvals, deposits and withdrawals, cross-chain transfers, and the ERC-7786 `receiveMessage` gateway entrypoint. The Deploy Token panel embeds the Forge-generated creation bytecode, uses CreateX's guarded salt on production networks for the same deterministic address as `script/Deploy.s.sol`, and falls back to direct contract creation on local networks where CreateX is absent. It can submit the resulting deployment to Sourcify v2 with the exact Forge standard-json build input; verification is best-effort and can produce a partial match when metadata hashes are disabled. Cross-chain forms take a destination chain and recipient, rebuild the exact Axelar `callContract` payload, and can chain a `payNativeGasForContractCall` to the Axelar gas service so destination execution is prepaid (overridable via `VITE_GAS_SERVICE_ADDRESS`). Owner-only controls (`addChain`, margin management, ownership transfer, and ownership renunciation) are shown only after the connected account matches `owner()` on-chain; they are hidden from other accounts. `receiveMessage` is expected to revert for ordinary wallets that are not authorized gateways.
+The UI supports injected EIP-1193 wallets and EIP-6963 multi-wallet discovery. It reads token metadata, balances, allowances, and cross-chain links, and provides forms for every public transaction on `Token`: ERC-20 transfers/approvals, deposits and withdrawals, cross-chain transfers, and the ERC-7786 `receiveMessage` gateway entrypoint. The Deploy Token panel embeds the Forge-generated creation bytecode, uses CreateX's guarded salt on production networks for the same deterministic address as `script/Deploy.s.sol`, and falls back to direct contract creation on local networks where CreateX is absent. It can submit the resulting deployment to Sourcify v2 with the exact Forge standard-json build input; verification is best-effort and can produce a partial match when metadata hashes are disabled.
+
+Deployment copies can be configured entirely through the URL query string, without rebuilding the app:
+
+```text
+/?salt=my-copy&name=My%20Token&symbol=MTK
+```
+
+Plain-text salts are hashed to the CreateX salt; a 32-byte `0x…` salt is accepted directly. The values prefill the deployment form and change the predicted/deployed address. Click **Use this deployment** afterward to point the dashboard at the new copy for the current session. Cross-chain forms take a destination chain and recipient, rebuild the exact Axelar `callContract` payload, and can chain a `payNativeGasForContractCall` to the Axelar gas service so destination execution is prepaid (overridable via `VITE_GAS_SERVICE_ADDRESS`). Owner-only controls (`addChain`, margin management, ownership transfer, and ownership renunciation) are shown only after the connected account matches `owner()` on-chain; they are hidden from other accounts. `receiveMessage` is expected to revert for ordinary wallets that are not authorized gateways.
 
 ## Browser tests
 
