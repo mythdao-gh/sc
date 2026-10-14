@@ -31,8 +31,8 @@ jobs:
       - name: Run Forge build
         run: forge build --sizes
 
-      - name: Run Forge tests
-        run: forge test -vvv
+      - name: Run Forge tests (fork tests skipped; they need mainnet RPC access)
+        run: forge test --no-match-contract ".*ForkTest" -vvv
 
       - name: Install z3 for symbolic tests
         run: sudo apt-get update && sudo apt-get install -y z3

@@ -5,6 +5,9 @@ import {Script} from "forge-std/Script.sol";
 import {console} from "forge-std/console.sol";
 import {Token} from "../src/Token.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
+import {AxelarGatewayAdapter} from "@openzeppelin/community-contracts/crosschain/axelar/AxelarGatewayAdapter.sol";
+import {IAxelarGateway} from "@axelar-network/axelar-gmp-sdk-solidity/contracts/interfaces/IAxelarGateway.sol";
 
 interface ICreateX {
     struct Values {
@@ -26,22 +29,105 @@ contract DeployScript is Script {
     // CreateX is deployed at the same address on all chains
     ICreateX constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
     bytes32 constant SALT = keccak256("goatcoin");
+    bytes32 constant ADAPTER_SALT = keccak256("goatcoin-axelar-adapter");
 
-    function setUp() public {}
+    struct ChainConfig {
+        uint256 chainId;
+        string axelarId;
+        address axelarGateway;
+    }
+
+    /// @notice Production deploy targets, with Axelar contract addresses from
+    /// https://github.com/axelarnetwork/axelar-contract-deployments (axelar-chains-config/info/mainnet.json).
+    function chains() internal pure returns (ChainConfig[] memory all) {
+        all = new ChainConfig[](4);
+        all[0] = ChainConfig(1, "Ethereum", 0x4F4495243837681061C4743b74B3eEdf548D56A5);
+        all[1] = ChainConfig(10, "optimism", 0xe432150cce91c13a887f7D836923d5597adD8E31);
+        all[2] = ChainConfig(42161, "arbitrum", 0xe432150cce91c13a887f7D836923d5597adD8E31);
+        all[3] = ChainConfig(8453, "base", 0xe432150cce91c13a887f7D836923d5597adD8E31);
+    }
+
+    function currentChain() internal view returns (ChainConfig memory) {
+        ChainConfig[] memory all = chains();
+        for (uint256 i = 0; i < all.length; ++i) {
+            if (all[i].chainId == block.chainid) return all[i];
+        }
+        revert("unsupported chain");
+    }
+
+    function adapterInitCode(address axelarGateway, address owner) internal pure returns (bytes memory) {
+        return
+            abi.encodePacked(type(AxelarGatewayAdapter).creationCode, abi.encode(IAxelarGateway(axelarGateway), owner));
+    }
+
+    /// @dev CreateX guards caller-supplied "random" salts in deployCreate2 as keccak256(salt)
+    /// (verified against the deployed contract's ContractCreation event on a mainnet fork; its
+    /// own computeCreate2Address does NOT apply this guard).
+    function create2Address(bytes32 salt, bytes memory initCode) internal pure returns (address) {
+        bytes32 guardedSalt = keccak256(abi.encode(salt));
+        return address(
+            uint160(
+                uint256(keccak256(abi.encodePacked(bytes1(0xff), address(CREATEX), guardedSalt, keccak256(initCode))))
+            )
+        );
+    }
+
+    /// @notice Deterministic adapter address for a given chain: the Axelar gateway address differs
+    /// on Ethereum vs the L2s, so the adapter address differs there as well.
+    function adapterAddressFor(ChainConfig memory cfg, address owner) internal pure returns (address) {
+        return create2Address(ADAPTER_SALT, adapterInitCode(cfg.axelarGateway, owner));
+    }
+
+    function deployCreate2Once(bytes32 salt, bytes memory initCode) internal returns (address addr) {
+        addr = create2Address(salt, initCode);
+        if (addr.code.length == 0) {
+            require(CREATEX.deployCreate2(salt, initCode) == addr, "CreateX address mismatch");
+        } else {
+            console.log("already deployed:", addr);
+        }
+    }
 
     function run() public {
         address deployer = vm.envAddress("DEPLOYER");
+        ChainConfig memory local = currentChain();
+        ChainConfig[] memory all = chains();
+
         vm.startBroadcast(deployer);
 
         Token goatcoin = Token(
-            CREATEX.deployCreate2(
+            deployCreate2Once(
                 SALT, abi.encodePacked(type(Token).creationCode, abi.encode(deployer, "GoatCoin", "GOAT"))
             )
         );
+        AxelarGatewayAdapter adapter =
+            AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+
+        for (uint256 i = 0; i < all.length; ++i) {
+            ChainConfig memory remote = all[i];
+            if (remote.chainId == block.chainid) continue;
+
+            // Teach the adapter the ERC-7930 <> Axelar chain name equivalence and the address of
+            // the adapter instance on the remote chain (needed for both sending and receiving).
+            try adapter.getAxelarChain(InteroperableAddress.formatEvmV1(remote.chainId)) returns (string memory) {}
+            catch {
+                adapter.registerChainEquivalence(InteroperableAddress.formatEvmV1(remote.chainId), remote.axelarId);
+            }
+            try adapter.getRemoteGateway(InteroperableAddress.formatEvmV1(remote.chainId)) returns (bytes memory) {}
+            catch {
+                adapter.registerRemoteGateway(
+                    InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
+                );
+            }
+
+            // Link the token to its counterpart through the adapter (idempotent: allowOverride=true).
+            goatcoin.addChain(address(adapter), remote.chainId);
+        }
+
         goatcoin.addMargin(IERC20(vm.envAddress("WETH_ADDR")), 3);
         goatcoin.addMargin(IERC20(vm.envAddress("USDC_ADDR")), 2);
 
         vm.stopBroadcast();
-        console.log(address(goatcoin));
+        console.log("token:", address(goatcoin));
+        console.log("adapter:", address(adapter));
     }
 }

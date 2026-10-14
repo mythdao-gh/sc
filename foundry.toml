@@ -6,6 +6,13 @@ optimizer = true
 optimizer_runs = 1000000
 via_ir = true
 bytecode_hash = "none"
+remappings = [
+  "forge-std/=lib/forge-std/src/",
+  "openzeppelin-contracts/=lib/openzeppelin-contracts/",
+  "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+  "@openzeppelin/community-contracts/=lib/openzeppelin-community-contracts/contracts/",
+  "@axelar-network/axelar-gmp-sdk-solidity/=lib/axelar-gmp-sdk-solidity/",
+]
 
 [fuzz]
 runs = 512

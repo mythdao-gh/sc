@@ -21,6 +21,7 @@ The test suite covers the contract at several levels:
   forge test --symbolic
   ```
 
+- **Fork tests** ([`test/Token.axelar.fork.t.sol`](test/Token.axelar.fork.t.sol), [`test/CreateX.fork.t.sol`](test/CreateX.fork.t.sol)) verify the cross-chain path end to end on a mainnet fork: the CreateX address math matches `deployCreate2` exactly, and `crosschainTransfer` routes a correctly-encoded message through the real Axelar gateway. They are skipped in CI (need mainnet RPC); run locally with `forge test --match-contract ".*ForkTest"`.
 - **Mutation testing** measures how well the suite detects injected faults:
 
   ```sh
@@ -28,6 +29,16 @@ The test suite covers the contract at several levels:
   ```
 
   Current score: 97.6% (120/123 mutants killed); the three surviving mutants are provably equivalent to the original code (`> 0` vs `!= 0` on unsigned integers, and a `>=` vs `>` comparison whose branches converge).
+
+## Deployment
+
+[`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; when the deployer is short on native gas it first opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.
+
+```sh
+./deploy.sh <deployer address>
+```
+
+The gateway research and addresses live in [`research/erc7786-gateways.md`](research/erc7786-gateways.md).
 
 ## Dashboard setup
 
