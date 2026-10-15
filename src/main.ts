@@ -3,6 +3,7 @@ import {
   createWalletClient,
   custom,
   encodeAbiParameters,
+  encodeFunctionData,
   formatUnits,
   getAddress,
   http,
@@ -38,6 +39,8 @@ import {
   CONTRACT_ADDRESS,
   DEFAULT_CHAIN_ID,
   GAS_SERVICE_ADDRESS,
+  RELAY_API_KEY,
+  RELAY_API_URL,
   SUPPORTED_CHAINS,
   getRpcUrl,
   getSupportedChain,
@@ -658,6 +661,182 @@ async function verifyDeployment(): Promise<void> {
   }
 }
 
+type RelayQuote = {
+  steps?: Array<{
+    id?: string;
+    kind?: string;
+    items?: Array<{
+      status?: string;
+      data?: {
+        from?: string;
+        to?: string;
+        data?: string;
+        value?: string;
+        chainId?: number | string;
+      };
+    }>;
+  }>;
+  details?: { currencyIn?: { amount?: string } };
+  fees?: { gas?: { amount?: string } };
+  message?: string;
+  error?: string;
+};
+
+type DeploymentCall = { to?: Address; data: Hex };
+
+const RELAY_POLL_MS = 5_000;
+const RELAY_WAIT_MS = 20 * 60_000;
+const GAS_BUFFER_WEI = 100_000_000_000_000n;
+
+async function requestRelayQuote(
+  originChainId: number,
+  destinationChainId: number,
+  sender: Address,
+  destinationAmount: bigint,
+): Promise<RelayQuote> {
+  if (!RELAY_API_KEY) {
+    throw new Error("Automatic Relay top-ups require VITE_RELAY_API_KEY in the frontend build.");
+  }
+  const response = await fetch(`${RELAY_API_URL}/quote/v2`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": RELAY_API_KEY },
+    body: JSON.stringify({
+      user: sender,
+      recipient: sender,
+      originChainId,
+      destinationChainId,
+      originCurrency: zeroAddress,
+      destinationCurrency: zeroAddress,
+      tradeType: "EXACT_OUTPUT",
+      amount: destinationAmount.toString(),
+    }),
+  });
+  const quote = await response.json() as RelayQuote;
+  if (!response.ok) throw new Error(quote.message ?? quote.error ?? "Relay could not quote the gas swap.");
+  if (!quote.steps?.length) throw new Error("Relay returned no executable swap steps.");
+  return quote;
+}
+
+function relayAmount(quote: RelayQuote): bigint {
+  const amount = quote.details?.currencyIn?.amount;
+  if (!amount || !/^\d+$/.test(amount)) throw new Error("Relay returned no valid source amount.");
+  return BigInt(amount);
+}
+
+async function findRelayFunding(
+  targetChainId: number,
+  destinationAmount: bigint,
+  sender: Address,
+): Promise<{ quote: RelayQuote; originChainId: number }> {
+  const candidates = (await Promise.all(SUPPORTED_CHAINS.filter((chain) => chain.id !== targetChainId).map(async (chain) => {
+    const client = createReadClient(chain.id);
+    if (!client) return undefined;
+    try {
+      return { chain, balance: await client.getBalance({ address: sender }) };
+    } catch {
+      return undefined;
+    }
+  }))).filter((candidate): candidate is { chain: typeof SUPPORTED_CHAINS[number]; balance: bigint } => candidate !== undefined)
+    .sort((left, right) => (left.balance < right.balance ? 1 : left.balance > right.balance ? -1 : 0));
+
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    if (candidate.balance === 0n) continue;
+    try {
+      const quote = await requestRelayQuote(candidate.chain.id, targetChainId, sender, destinationAmount);
+      const sourceAmount = relayAmount(quote);
+      const sourceGas = BigInt(quote.fees?.gas?.amount ?? "0");
+      if (sourceAmount + sourceGas + GAS_BUFFER_WEI > candidate.balance) {
+        lastError = new Error(`The wallet has insufficient source gas on ${candidate.chain.name}.`);
+        continue;
+      }
+      return { quote, originChainId: candidate.chain.id };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const detail = lastError instanceof Error ? ` ${lastError.message}` : "";
+  throw new Error(`No funded source chain could perform the Relay gas swap.${detail}`);
+}
+
+async function executeRelayFunding(
+  quote: RelayQuote,
+  originChainId: number,
+  targetChainId: number,
+  targetClient: ReadClient,
+  targetBalanceRequired: bigint,
+  sender: Address,
+): Promise<void> {
+  try {
+    if (chainId !== originChainId) await switchToChain(originChainId);
+    for (const step of quote.steps ?? []) {
+      if (step.kind && step.kind !== "transaction") {
+        throw new Error(`Relay requires an unsupported ${step.kind} approval/signature step.`);
+      }
+      for (const item of step.items ?? []) {
+        if (/success|complete/i.test(item.status ?? "")) continue;
+        const data = item.data;
+        if (!data?.to) throw new Error("Relay returned an incomplete transaction step.");
+        const stepChainId = Number(data.chainId ?? originChainId);
+        const stepChain = getSupportedChain(stepChainId);
+        if (!stepChain) throw new Error(`Relay selected unsupported chain ${stepChainId}.`);
+        if (chainId !== stepChainId) await switchToChain(stepChainId);
+        if (!walletClient || !account || !sameAddress(account, sender)) {
+          throw new Error("The wallet account changed while preparing the Relay gas swap.");
+        }
+        if (data.from && !sameAddress(data.from, sender)) {
+          throw new Error("Relay returned a transaction for a different wallet.");
+        }
+        const hash = await walletClient.sendTransaction({
+          account: sender,
+          chain: stepChain,
+          to: parseAddress(data.to, "Relay transaction target"),
+          data: parseBytes(data.data ?? "0x", "Relay transaction data"),
+          value: BigInt(data.value ?? "0"),
+        });
+        setStatus(`Relay gas swap submitted: ${shortenAddress(hash, 10)}`, "info");
+        addActivity(`Relay gas swap submitted (${shortenAddress(hash, 10)})`, "info");
+        await waitForTransaction(hash, readClient);
+      }
+    }
+
+    const started = Date.now();
+    while (Date.now() - started < RELAY_WAIT_MS) {
+      const balance = await targetClient.getBalance({ address: sender });
+      if (balance >= targetBalanceRequired) return;
+      setStatus(`Waiting for Relay to deliver target gas (${formatUnits(balance, 18)} ETH received).`, "info");
+      await new Promise((resolve) => window.setTimeout(resolve, RELAY_POLL_MS));
+    }
+    throw new Error("Relay gas swap timed out before the target balance was funded.");
+  } finally {
+    if (chainId !== targetChainId) await switchToChain(targetChainId);
+  }
+}
+
+async function ensureDeploymentGas(targetChainId: number, deploymentCall: DeploymentCall): Promise<void> {
+  const sender = account;
+  const targetChain = getSupportedChain(targetChainId);
+  if (!sender || !targetChain) throw new Error("A supported target chain and wallet are required.");
+  const targetClient = createReadClient(targetChainId);
+  if (!targetClient) throw new Error("The target network has no readable RPC client.");
+
+  const gasEstimate = await targetClient.estimateGas({ account: sender, to: deploymentCall.to, data: deploymentCall.data });
+  const gasPrice = await targetClient.getGasPrice();
+  const estimatedCost = gasEstimate * gasPrice;
+  const requiredBalance = estimatedCost + estimatedCost / 5n + GAS_BUFFER_WEI;
+  const balance = await targetClient.getBalance({ address: sender });
+  if (balance >= requiredBalance) return;
+
+  const shortfall = requiredBalance - balance;
+  setStatus(`Target gas is short by ${formatUnits(shortfall, 18)} ETH; requesting an automatic Relay swap.`, "info");
+  addActivity(`Target gas shortfall detected on ${targetChain.name}; requesting Relay funding.`, "info");
+  const funding = await findRelayFunding(targetChainId, shortfall, sender);
+  await executeRelayFunding(funding.quote, funding.originChainId, targetChainId, targetClient, requiredBalance, sender);
+  setStatus("Relay delivered target gas; continuing deployment.", "success");
+  addActivity("Relay delivered enough target gas for deployment.", "success");
+}
+
 async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   const targetChain = getSupportedChain(chainId);
   if (!walletClient || !account || !targetChain) {
@@ -675,9 +854,27 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
     throw new Error("CreateX availability has not been confirmed by the selected network.");
   }
   if (createXAvailable) {
-    predicted = predictCreateXAddress(initCode);
+    predicted = predictCreateXAddress(initCode, salt);
     const existingCode = await readClient?.getCode({ address: predicted });
     if (existingCode && existingCode !== "0x") throw new Error(`A token is already deployed at ${predicted}.`);
+  }
+
+  const deploymentCall: DeploymentCall = createXAvailable
+    ? {
+        to: CREATEX_ADDRESS,
+        data: encodeFunctionData({
+          abi: createXAbi,
+          functionName: "deployCreate2",
+          args: [salt, initCode],
+        }),
+      }
+    : { data: initCode };
+  await ensureDeploymentGas(targetChain.id, deploymentCall);
+
+  if (!walletClient || !account || chainId !== targetChain.id) {
+    throw new Error("The wallet changed networks while funding deployment gas.");
+  }
+  if (createXAvailable) {
     hash = await walletClient.writeContract({
       address: CREATEX_ADDRESS,
       abi: createXAbi,

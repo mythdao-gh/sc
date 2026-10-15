@@ -130,6 +130,11 @@ https://relay.link/bridge/{chainName}?fromChainId={originChainId}&toAddress={rec
   documents no recipient/exact-output parameter, so Relay is the better default for scripted
   deploys.
 
+For automatic funding, the dashboard and `deploy.sh AUTO_TOP_UP=1` use Relay's `/quote/v2`
+exact-output native bridge API. The browser path has the connected wallet sign the returned
+transaction steps; the shell path requires an explicitly supplied deployer private key and
+rejects signature (non-transaction) steps.
+
 ## Recommendation
 
 Default to **Axelar via `AxelarGatewayAdapter`** for mainnet/Optimism/Arbitrum/Base:

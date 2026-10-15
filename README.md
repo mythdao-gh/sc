@@ -32,7 +32,15 @@ The test suite covers the contract at several levels:
 
 ## Deployment
 
-[`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; when the deployer is short on native gas it first opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.
+[`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; by default, when the deployer is short on native gas it opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.
+
+For unattended deployment, explicitly provide the deployer key and enable automatic Relay top-ups. The script validates that the key belongs to the supplied address, requests an exact-output native quote, signs only Relay's returned transaction steps, waits for the destination balance, and then deploys:
+
+```sh
+AUTO_TOP_UP=1 RELAY_API_KEY=… DEPLOYER_PRIVATE_KEY=0x… ./deploy.sh <deployer address>
+```
+
+`RELAY_API_KEY` is required by the current Relay quote API; `VITE_RELAY_API_KEY` is the corresponding public-client setting for the browser panel. Never commit or expose `DEPLOYER_PRIVATE_KEY`; without `AUTO_TOP_UP=1`, the key is not used. Omit `AUTO_TOP_UP` for the browser-wallet/manual top-up flow:
 
 ```sh
 ./deploy.sh <deployer address>
@@ -69,7 +77,7 @@ npm run build
 npm run preview
 ```
 
-The UI supports injected EIP-1193 wallets and EIP-6963 multi-wallet discovery. It reads token metadata, balances, allowances, and cross-chain links, and provides forms for every public transaction on `Token`: ERC-20 transfers/approvals, deposits and withdrawals, cross-chain transfers, and the ERC-7786 `receiveMessage` gateway entrypoint. The Deploy Token panel embeds the Forge-generated creation bytecode, uses CreateX's guarded salt on production networks for the same deterministic address as `script/Deploy.s.sol`, and falls back to direct contract creation on local networks where CreateX is absent. It can submit the resulting deployment to Sourcify v2 with the exact Forge standard-json build input; verification is best-effort and can produce a partial match when metadata hashes are disabled.
+The UI supports injected EIP-1193 wallets and EIP-6963 multi-wallet discovery. It reads token metadata, balances, allowances, and cross-chain links, and provides forms for every public transaction on `Token`: ERC-20 transfers/approvals, deposits and withdrawals, cross-chain transfers, and the ERC-7786 `receiveMessage` gateway entrypoint. The Deploy Token panel embeds the Forge-generated creation bytecode, uses CreateX's guarded salt on production networks for the same deterministic address as `script/Deploy.s.sol`, and falls back to direct contract creation on local networks where CreateX is absent. Before sending, it estimates the deployment gas; if the target chain is short, it automatically requests a Relay exact-output native swap from another funded configured chain, has the connected wallet sign the returned transaction, waits for delivery, and continues deployment. Configure Relay's public client key as `VITE_RELAY_API_KEY` for this browser flow. It can submit the resulting deployment to Sourcify v2 with the exact Forge standard-json build input; verification is best-effort and can produce a partial match when metadata hashes are disabled.
 
 Deployment copies can be configured entirely through the URL query string, without rebuilding the app:
 

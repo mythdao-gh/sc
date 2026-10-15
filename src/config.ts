@@ -22,6 +22,14 @@ export const GAS_SERVICE_ADDRESS: Address = isAddress(configuredGasService)
   ? getAddress(configuredGasService)
   : "0x2d5d7d31F671F86C782533cc367F14109a082712";
 
+/** Relay's public quote API. Override for a local/mock relay in browser tests. */
+const configuredRelayApi = (import.meta.env.VITE_RELAY_API_URL ?? "").trim();
+export const RELAY_API_URL = /^https?:\/\//i.test(configuredRelayApi)
+  ? configuredRelayApi.replace(/\/$/, "")
+  : "https://api.relay.link";
+/** Relay API keys are public client credentials; use the provider's restrictions/rate limits. */
+export const RELAY_API_KEY = (import.meta.env.VITE_RELAY_API_KEY ?? "").trim();
+
 /** These are the networks used by script/Deploy.s.sol. The CreateX salt and
  * constructor arguments make CONTRACT_ADDRESS identical on each one. */
 export const DEPLOYED_CHAINS = [mainnet, optimism, arbitrum, base] as const;
