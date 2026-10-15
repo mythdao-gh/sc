@@ -211,6 +211,187 @@ export const tokenAbi = [
   },
 ] as const satisfies Abi;
 
+/** Modular core views and authority-gated administration (ModularTokenCore.sol). */
+export const modularCoreAbi = [
+  {
+    type: "function",
+    name: "authority",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "address" }],
+  },
+  {
+    type: "function",
+    name: "moduleSetFinalized",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "feeRecipient",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "address" }],
+  },
+  {
+    type: "function",
+    name: "managedAssets",
+    stateMutability: "view",
+    inputs: [{ name: "asset", type: "address" }],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "positionModule",
+    stateMutability: "view",
+    inputs: [{ name: "asset", type: "address" }],
+    outputs: [{ name: "", type: "address" }],
+  },
+  {
+    type: "function",
+    name: "positionModuleCount",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "moduleCapabilities",
+    stateMutability: "view",
+    inputs: [{ name: "module", type: "address" }],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "withdraw",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "asset", type: "address" },
+      { name: "amount", type: "uint256" },
+      { name: "target", type: "address" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "withdrawApprove",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "asset", type: "address" },
+      { name: "amount", type: "uint256" },
+      { name: "target", type: "address" },
+    ],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "setAuthority",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "next", type: "address" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "finalizeModuleSet",
+    stateMutability: "nonpayable",
+    inputs: [],
+    outputs: [],
+  },
+  {
+    type: "event",
+    name: "ModuleRegistered",
+    inputs: [
+      { name: "module", type: "address", indexed: true },
+      { name: "capabilities", type: "uint256", indexed: false },
+    ],
+  },
+] as const satisfies Abi;
+
+/** The ERC-7786 bridge module entrypoints (ERC7786BridgeModule.sol). */
+export const bridgeModuleAbi = [
+  {
+    type: "function",
+    name: "crosschainTransfer",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "to", type: "bytes" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bytes32" }],
+  },
+  {
+    type: "function",
+    name: "crosschainTransferFrom",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "from", type: "address" },
+      { name: "to", type: "bytes" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bytes32" }],
+  },
+  {
+    type: "function",
+    name: "addChain",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "gateway", type: "address" },
+      { name: "chainId", type: "uint256" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "getLink",
+    stateMutability: "view",
+    inputs: [{ name: "chain", type: "bytes" }],
+    outputs: [
+      { name: "gateway", type: "address" },
+      { name: "counterpart", type: "bytes" },
+    ],
+  },
+  {
+    type: "function",
+    name: "receiveMessage",
+    stateMutability: "payable",
+    inputs: [
+      { name: "receiveId", type: "bytes32" },
+      { name: "sender", type: "bytes" },
+      { name: "payload", type: "bytes" },
+    ],
+    outputs: [{ name: "", type: "bytes4" }],
+  },
+] as const satisfies Abi;
+
+/** Authority adapters: OwnedAuthority exposes owner(); NullAuthority exposes isNullAuthority. */
+export const authorityAbi = [
+  {
+    type: "function",
+    name: "isNullAuthority",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "isAuthorized",
+    stateMutability: "view",
+    inputs: [
+      { name: "caller", type: "address" },
+      { name: "selector", type: "bytes4" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "owner",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "address" }],
+  },
+] as const satisfies Abi;
+
 /** The CreateX entrypoint used by script/Deploy.s.sol for deterministic deployments. */
 export const createXAbi = [
   {

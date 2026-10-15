@@ -42,6 +42,20 @@ Authorization in the modular core is itself a module ([`IAuthorityModule`](src/i
 - **Governance** — any contract implementing `IAuthorityModule` (a timelock or governor) plugs in without core changes.
 - **Permissionless** — [`NullAuthority`](src/modules/NullAuthority.sol) authorizes nothing. Bootstrap configures the module set, `finalizeModuleSet()` health-checks and freezes it, and pointing the core at the null authority is the irreversible renunciation handoff. User deposits/withdrawals and capability-scoped module operations keep working.
 
+Cross-chain transport is a module too: [`ERC7786BridgeModule`](src/modules/ERC7786BridgeModule.sol) owns gateway links, ERC-7930 payloads, message authorization, and replay protection, and mints/burns only through the `MINT_BURN` capability.
+
+### Modular deployment
+
+[`script/DeployModular.s.sol`](script/DeployModular.s.sol) deploys the full topology deterministically via CreateX (authority, core, bridge, Axelar adapter) with the salts documented in the script; `PROFILE=minimal` deploys only authority + core. Positions and the bridge register before the optional handoff flags:
+
+```sh
+DEPLOYER=0x… forge script script/DeployModular.s.sol --broadcast --rpc-url mainnet
+DEPLOYER=0x… PROFILE=minimal forge script script/DeployModular.s.sol --broadcast --rpc-url mainnet
+DEPLOYER=0x… FINALIZE=1 RENOUNCE=1 forge script script/DeployModular.s.sol --broadcast --rpc-url mainnet
+```
+
+`WETH_VAULT`/`USDC_VAULT` optionally register EIP-4626 reserve positions. Deterministic addresses are fork-verified in `test/DeployModular.fork.t.sol` and mirrored by the unit suite. Legacy deployments remain immutable and supported; migration means deploying the new topology, never upgrading an existing address in place. The dashboard detects the topology from `authority()`, shows authority/finalized/bridge status, gates admin controls through the authority module, routes cross-chain and withdrawal calls to the right contract, and can deploy a minimal modular profile from the browser.
+
 ## Deployment
 
 [`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; by default, when the deployer is short on native gas it opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.

@@ -44,6 +44,62 @@ async function deployArtifact(walletClient, publicClient, artifact, args = []) {
   return receipt.contractAddress;
 }
 
+async function sendAndWait(walletClient, publicClient, call) {
+  const hash = await walletClient.writeContract(call);
+  await publicClient.waitForTransactionReceipt({ hash });
+}
+
+async function deployModularProfile(walletClient, publicClient, account) {
+  const authority = await deployArtifact(
+    walletClient, publicClient, loadArtifact("OwnedAuthority"), [account.address],
+  );
+  const core = await deployArtifact(
+    walletClient, publicClient, loadArtifact("ModularTokenCore"), [authority, account.address, "GoatCoin", "GOAT"],
+  );
+  const bridge = await deployArtifact(
+    walletClient, publicClient, loadArtifact("ERC7786BridgeModule"), [core],
+  );
+  const nullAuthority = await deployArtifact(
+    walletClient, publicClient, loadArtifact("NullAuthority"),
+  );
+  const coreArtifact = loadArtifact("ModularTokenCore");
+  const bridgeArtifact = loadArtifact("ERC7786BridgeModule");
+
+  // Bridge capability + a mock gateway link for cross-chain routing tests.
+  await sendAndWait(walletClient, publicClient, {
+    address: core, abi: coreArtifact.abi, functionName: "registerModule", args: [bridge, 2n],
+  });
+  const gateway = await deployArtifact(walletClient, publicClient, loadArtifact("MockGateway"));
+  await sendAndWait(walletClient, publicClient, {
+    address: bridge, abi: bridgeArtifact.abi, functionName: "addChain", args: [gateway, 2n],
+  });
+
+  // ERC-4626 reserve position for the managed-asset withdrawal path.
+  const underlying = await deployArtifact(walletClient, publicClient, loadArtifact("MockUnderlying"));
+  const vault = await deployArtifact(walletClient, publicClient, loadArtifact("MockERC4626Vault"), [underlying]);
+  const position = await deployArtifact(
+    walletClient, publicClient, loadArtifact("ERC4626PositionModule"), [vault],
+  );
+  await sendAndWait(walletClient, publicClient, {
+    address: core, abi: coreArtifact.abi, functionName: "registerPositionModule", args: [underlying, position],
+  });
+  await sendAndWait(walletClient, publicClient, {
+    address: core, abi: coreArtifact.abi, functionName: "addMargin", args: [underlying, 3n],
+  });
+
+  // Seed idle reserves, then move half into the vault.
+  const underlyingArtifact = loadArtifact("MockUnderlying");
+  await sendAndWait(walletClient, publicClient, {
+    address: underlying, abi: underlyingArtifact.abi, functionName: "mint",
+    args: [core, 10000000000000000000n],
+  });
+  await sendAndWait(walletClient, publicClient, {
+    address: core, abi: coreArtifact.abi, functionName: "allocate", args: [underlying, 5000000000000000000n],
+  });
+
+  return { core, authority, nullAuthority, bridge, gateway, underlying, vault, position };
+}
+
 async function deployToken() {
   execFileSync("forge", ["build"], { cwd: root, stdio: "inherit" });
   const artifact = loadArtifact("Token");
@@ -63,10 +119,12 @@ async function deployToken() {
   });
   await publicClient.waitForTransactionReceipt({ hash: linkHash });
 
+  const modular = await deployModularProfile(walletClient, publicClient, account);
+
   mkdirSync(path.join(root, "tests/.e2e"), { recursive: true });
   writeFileSync(
     path.join(root, "tests/.e2e/deployment.json"),
-    JSON.stringify({ address, owner: account.address, adapter, gasService }, null, 2),
+    JSON.stringify({ address, owner: account.address, adapter, gasService, modular }, null, 2),
   );
   return { address, gasService };
 }

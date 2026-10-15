@@ -1,4 +1,5 @@
 import {
+  concat,
   createPublicClient,
   createWalletClient,
   custom,
@@ -18,15 +19,25 @@ import {
   type PublicClient,
   type WalletClient,
 } from "viem";
-import { axelarAdapterAbi, axelarGasServiceAbi, createXAbi, tokenAbi } from "./abi";
+import {
+  authorityAbi,
+  axelarAdapterAbi,
+  axelarGasServiceAbi,
+  bridgeModuleAbi,
+  createXAbi,
+  modularCoreAbi,
+  tokenAbi,
+} from "./abi";
 import { formatEvmV1 } from "./interop";
 import {
+  AUTHORITY_SALT,
   buildInitCode,
   CREATEX_ADDRESS,
   DEFAULT_TOKEN_NAME,
   DEFAULT_TOKEN_SALT,
   DEFAULT_TOKEN_SYMBOL,
   deploymentConfigFromSearch,
+  MODULAR_CORE_SALT,
   predictCreateXAddress,
   saltFromText,
 } from "./deploy";
@@ -35,6 +46,10 @@ import {
   TOKEN_CONTRACT_IDENTIFIER,
   TOKEN_CREATION_BYTECODE,
 } from "./generated/token-bytecode";
+import {
+  MODULAR_CORE_CREATION_BYTECODE,
+  OWNED_AUTHORITY_CREATION_BYTECODE,
+} from "./generated/modular-bytecode";
 import {
   CONTRACT_ADDRESS,
   DEFAULT_CHAIN_ID,
@@ -102,6 +117,14 @@ let tokenSymbol = "TOKEN";
 let tokenDecimals = 18;
 let contractStateReady = false;
 let ownerAddress: Address | undefined;
+type Topology = "legacy" | "modular";
+let topology: Topology | undefined;
+let authorityAddress: Address | undefined;
+let authorityOwner: Address | undefined;
+let moduleSetFinalized = false;
+let bridgeAddress: Address | undefined;
+let authorityAuthorized = false;
+let authorityIsNull = false;
 let ownerPanelIsRendered = false;
 let refreshGeneration = 0;
 let activeContractAddress: Address | undefined = CONTRACT_ADDRESS;
@@ -391,9 +414,13 @@ async function buildGasPayment(
   if (!chainId) throw new Error("Wallet chain is unknown.");
   const chainOnly = formatEvmV1(destChainId);
 
+  // The ERC-7786 counterpart is the token for the legacy monolith and the bridge
+  // module for the modular core; the adapter is discovered through that counterpart.
+  const counterpart = topology === "modular" ? bridgeAddress : requireContractAddress();
+  if (!counterpart) throw new Error("No bridge module was discovered for this modular core.");
   const [gateway] = await client.readContract({
-    address: requireContractAddress(),
-    abi: tokenAbi,
+    address: counterpart,
+    abi: topology === "modular" ? bridgeModuleAbi : tokenAbi,
     functionName: "getLink",
     args: [chainOnly],
   });
@@ -429,7 +456,7 @@ async function buildGasPayment(
   // Mirrors AxelarGatewayAdapter.sendMessage: abi.encode(senderIA, recipientIA, tokenPayload)
   const payload = encodeAbiParameters(
     [{ type: "bytes" }, { type: "bytes" }, { type: "bytes" }],
-    [formatEvmV1(chainId, requireContractAddress()), to, tokenPayload],
+    [formatEvmV1(chainId, counterpart), to, tokenPayload],
   );
   return { adapter: gateway, destinationChain, destinationAdapter, payload };
 }
@@ -449,19 +476,36 @@ function submitGasPayment(payment: GasPayment, gasEth: string): Promise<Hash> {
   });
 }
 
-async function writeContract(
+async function writeCall(
+  address: Address,
+  abi: readonly unknown[],
   functionName: string,
   args: readonly unknown[],
 ): Promise<Hash> {
   const { client, sender } = assertWriteReady();
   return client.writeContract({
-    address: requireContractAddress(),
-    abi: tokenAbi,
+    address,
+    abi: abi as never,
     functionName: functionName as never,
     args: args as never,
     account: sender,
     chain: getSupportedChain(chainId),
   });
+}
+
+async function writeContract(
+  functionName: string,
+  args: readonly unknown[],
+): Promise<Hash> {
+  return writeCall(requireContractAddress(), tokenAbi, functionName, args);
+}
+
+async function writeBridge(
+  functionName: string,
+  args: readonly unknown[],
+): Promise<Hash> {
+  if (!bridgeAddress) throw new Error("No bridge module was discovered for this modular core.");
+  return writeCall(bridgeAddress, bridgeModuleAbi, functionName, args);
 }
 
 async function waitForTransaction(hash: Hash, client = readClient): Promise<void> {
@@ -837,6 +881,99 @@ async function ensureDeploymentGas(targetChainId: number, deploymentCall: Deploy
   addActivity("Relay delivered enough target gas for deployment.", "success");
 }
 
+async function deployModularFromWallet(
+  owner: Address,
+  name: string,
+  symbol: string,
+  targetChain: ReturnType<typeof getSupportedChain> & object,
+): Promise<void> {
+  if (!walletClient || !account) throw new Error("Connect a wallet before deploying.");
+  const authorityInit = concat([
+    OWNED_AUTHORITY_CREATION_BYTECODE,
+    encodeAbiParameters([{ type: "address" }], [owner]),
+  ]);
+  const client = readClient;
+  if (!client) throw new Error("The selected network has no readable RPC client.");
+
+  let authority: Address | undefined;
+  let corePredicted: Address | undefined;
+  if (createXAvailable) {
+    authority = predictCreateXAddress(authorityInit, AUTHORITY_SALT);
+    const existing = await client.getCode({ address: authority });
+    if (!existing || existing === "0x") {
+      const call: DeploymentCall = {
+        to: CREATEX_ADDRESS,
+        data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [AUTHORITY_SALT, authorityInit] }),
+      };
+      await ensureDeploymentGas(targetChain.id, call);
+      const hash = await walletClient.writeContract({
+        address: CREATEX_ADDRESS,
+        abi: createXAbi,
+        functionName: "deployCreate2",
+        args: [AUTHORITY_SALT, authorityInit],
+        account,
+        chain: targetChain,
+      });
+      setStatus(`Authority module submitted: ${shortenAddress(hash, 10)}`, "info");
+      await waitForTransaction(hash, client);
+    }
+  } else {
+    const call: DeploymentCall = { data: authorityInit };
+    await ensureDeploymentGas(targetChain.id, call);
+    const hash = await walletClient.sendTransaction({ account, data: authorityInit, chain: targetChain });
+    setStatus(`Authority module submitted: ${shortenAddress(hash, 10)}`, "info");
+    const receipt = await client.waitForTransactionReceipt({ hash });
+    if (receipt.status === "reverted") throw new Error("The authority deployment was reverted.");
+    if (!receipt.contractAddress) throw new Error("The authority receipt had no contract address.");
+    authority = receipt.contractAddress;
+  }
+
+  const coreInit = concat([
+    MODULAR_CORE_CREATION_BYTECODE,
+    encodeAbiParameters(
+      [{ type: "address" }, { type: "address" }, { type: "string" }, { type: "string" }],
+      [authority, owner, name, symbol],
+    ),
+  ]);
+  let hash: Hash;
+  if (createXAvailable) {
+    corePredicted = predictCreateXAddress(coreInit, MODULAR_CORE_SALT);
+    const existing = await client.getCode({ address: corePredicted });
+    if (existing && existing !== "0x") throw new Error(`A modular core is already deployed at ${corePredicted}.`);
+    const call: DeploymentCall = {
+      to: CREATEX_ADDRESS,
+      data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [MODULAR_CORE_SALT, coreInit] }),
+    };
+    await ensureDeploymentGas(targetChain.id, call);
+    hash = await walletClient.writeContract({
+      address: CREATEX_ADDRESS,
+      abi: createXAbi,
+      functionName: "deployCreate2",
+      args: [MODULAR_CORE_SALT, coreInit],
+      account,
+      chain: targetChain,
+    });
+  } else {
+    const call: DeploymentCall = { data: coreInit };
+    await ensureDeploymentGas(targetChain.id, call);
+    hash = await walletClient.sendTransaction({ account, data: coreInit, chain: targetChain });
+  }
+
+  setStatus(`Modular core submitted: ${shortenAddress(hash, 10)}`, "info");
+  addActivity(`Modular core submitted (${shortenAddress(hash, 10)})`, "info");
+  const receipt = await client.waitForTransactionReceipt({ hash });
+  if (receipt.status === "reverted") throw new Error("The modular core deployment was reverted.");
+  const address = corePredicted ?? receipt.contractAddress;
+  if (!address) throw new Error("The deployment receipt did not include a contract address.");
+  const deployedCode = await client.getCode({ address });
+  if (!deployedCode || deployedCode === "0x") throw new Error("The receipt succeeded but no contract code was found.");
+
+  lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(corePredicted) };
+  renderDeploymentResult(lastDeployment);
+  setStatus("Modular core deployment confirmed.", "success");
+  addActivity(`Modular core deployed at ${shortenAddress(address)} (authority ${shortenAddress(authority)})`, "success");
+}
+
 async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   const targetChain = getSupportedChain(chainId);
   if (!walletClient || !account || !targetChain) {
@@ -846,13 +983,21 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   const salt = saltFromText(getInput(form, "salt"));
   const name = getInput(form, "name");
   const symbol = getInput(form, "symbol");
+  if (createXAvailable === undefined) {
+    throw new Error("CreateX availability has not been confirmed by the selected network.");
+  }
+
+  const topologyField = form.elements.namedItem("topology");
+  const modular = topologyField instanceof HTMLSelectElement && topologyField.value === "modular";
+  if (modular) {
+    await deployModularFromWallet(owner, name, symbol, targetChain);
+    return;
+  }
+
   const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol);
   let hash: Hash;
   let predicted: Address | undefined;
 
-  if (createXAvailable === undefined) {
-    throw new Error("CreateX availability has not been confirmed by the selected network.");
-  }
   if (createXAvailable) {
     predicted = predictCreateXAddress(initCode, salt);
     const existingCode = await readClient?.getCode({ address: predicted });
@@ -1017,10 +1162,29 @@ function renderConnection(): void {
 }
 
 function renderOwnerActions(): void {
-  const isOwner = Boolean(account && getSupportedChain(chainId) && ownerAddress && sameAddress(account, ownerAddress));
-  if (!isOwner) {
+  const isLegacyAdmin = Boolean(
+    topology !== "modular" && account && getSupportedChain(chainId) && ownerAddress && sameAddress(account, ownerAddress),
+  );
+  const isModularAdmin = Boolean(topology === "modular" && account && getSupportedChain(chainId) && authorityAuthorized);
+  const isAdmin = isLegacyAdmin || isModularAdmin;
+
+  for (const element of document.querySelectorAll<HTMLElement>("[data-legacy-only]")) {
+    element.classList.toggle("hidden", topology === "modular");
+  }
+  for (const element of document.querySelectorAll<HTMLElement>("[data-modular-only]")) {
+    element.classList.toggle("hidden", topology !== "modular");
+  }
+
+  if (!isAdmin) {
     ownerPanel.classList.add("hidden");
-    setText("owner-status", ownerAddress ? "Connected wallet is not the owner" : "Ownership is checked on-chain");
+    if (topology === "modular") {
+      setText(
+        "owner-status",
+        authorityIsNull ? "Permissionless: null authority" : "Connected wallet is not authorized by the authority module",
+      );
+    } else {
+      setText("owner-status", ownerAddress ? "Connected wallet is not the owner" : "Ownership is checked on-chain");
+    }
     return;
   }
 
@@ -1029,15 +1193,61 @@ function renderOwnerActions(): void {
     ownerPanelIsRendered = true;
   }
   ownerPanel.classList.remove("hidden");
-  setText("owner-status", "Connected wallet is the owner");
+  // In modular mode the authority summary (mode, finalized, bridge) stays visible;
+  // the admin panel's own badge carries the authorization state.
+  if (topology !== "modular") setText("owner-status", "Connected wallet is the owner");
+}
+
+const ADD_MARGIN_SELECTOR: Hex = "0x0a3b0a4f";
+
+async function discoverBridge(client: ReadClient, core: Address): Promise<Address | undefined> {
+  try {
+    const logs = await client.getLogs({
+      address: core,
+      event: {
+        type: "event",
+        name: "ModuleRegistered",
+        inputs: [
+          { name: "module", type: "address", indexed: true },
+          { name: "capabilities", type: "uint256", indexed: false },
+        ],
+      } as const,
+      fromBlock: 0n,
+    });
+    for (const log of logs) {
+      const module = log.args.module;
+      if (!module) continue;
+      try {
+        const capabilities = await client.readContract({
+          address: core,
+          abi: modularCoreAbi,
+          functionName: "moduleCapabilities",
+          args: [module],
+        });
+        if ((capabilities & 2n) !== 0n) return module;
+      } catch {
+        // module no longer readable; keep scanning
+      }
+    }
+  } catch {
+    // log queries unsupported; bridge stays undiscovered
+  }
+  return undefined;
 }
 
 async function refreshContractState(): Promise<void> {
   const generation = ++refreshGeneration;
   contractStateReady = false;
-  // Never retain owner privileges while an account/network change is being read.
-  // The admin panel stays hidden until owner() has succeeded for this state.
+  // Never retain admin privileges while an account/network change is being read.
+  // The admin panel stays hidden until authorization has succeeded for this state.
   ownerAddress = undefined;
+  topology = undefined;
+  authorityAddress = undefined;
+  authorityOwner = undefined;
+  moduleSetFinalized = false;
+  bridgeAddress = undefined;
+  authorityAuthorized = false;
+  authorityIsNull = false;
   renderConnection();
   renderOwnerActions();
   if (!activeContractAddress || !readClient) {
@@ -1053,6 +1263,7 @@ async function refreshContractState(): Promise<void> {
     client.readContract({ address, abi: tokenAbi, functionName: "decimals" }),
     client.readContract({ address, abi: tokenAbi, functionName: "totalSupply" }),
     client.readContract({ address, abi: tokenAbi, functionName: "owner" }),
+    client.readContract({ address, abi: modularCoreAbi, functionName: "authority" }),
     account
       ? client.readContract({ address, abi: tokenAbi, functionName: "balanceOf", args: [account] })
       : Promise.resolve(undefined),
@@ -1070,7 +1281,8 @@ async function refreshContractState(): Promise<void> {
   const decimals = valueAt<number | bigint>(2);
   const totalSupply = valueAt<bigint>(3);
   const chainOwner = valueAt<Address>(4);
-  const balance = valueAt<bigint>(5);
+  const chainAuthority = valueAt<Address>(5);
+  const balance = valueAt<bigint>(6);
 
   if (name) tokenName = name;
   if (symbol) tokenSymbol = symbol;
@@ -1078,7 +1290,37 @@ async function refreshContractState(): Promise<void> {
     tokenDecimals = Number(decimals);
     contractStateReady = true;
   }
+
+  topology = chainAuthority ? "modular" : "legacy";
   ownerAddress = chainOwner;
+  authorityAddress = chainAuthority;
+
+  if (chainAuthority) {
+    const modularResults = await Promise.allSettled([
+      client.readContract({ address, abi: modularCoreAbi, functionName: "moduleSetFinalized" }),
+      client.readContract({ address: chainAuthority, abi: authorityAbi, functionName: "owner" }),
+      account
+        ? client.readContract({
+            address: chainAuthority,
+            abi: authorityAbi,
+            functionName: "isAuthorized",
+            args: [account, ADD_MARGIN_SELECTOR],
+          })
+        : Promise.resolve(false),
+      discoverBridge(client, address),
+      client.readContract({ address: chainAuthority, abi: authorityAbi, functionName: "isNullAuthority" }),
+    ]);
+    if (generation !== refreshGeneration) return;
+    const modularValueAt = <T,>(index: number): T | undefined => {
+      const result = modularResults[index];
+      return result?.status === "fulfilled" ? (result.value as T) : undefined;
+    };
+    moduleSetFinalized = modularValueAt<boolean>(0) ?? false;
+    authorityOwner = modularValueAt<Address>(1);
+    authorityAuthorized = modularValueAt<boolean>(2) ?? false;
+    bridgeAddress = modularValueAt<Address | undefined>(3);
+    authorityIsNull = modularValueAt<boolean>(4) === true;
+  }
 
   setText("brand-name", tokenName);
   setText("token-name", tokenName);
@@ -1086,13 +1328,7 @@ async function refreshContractState(): Promise<void> {
   setText("token-decimals", `Decimals: ${tokenDecimals}`);
   setText("total-supply", totalSupply === undefined ? "—" : formatTokenAmount(totalSupply));
   if (balance !== undefined) setText("account-balance", `${formatTokenAmount(balance)} ${tokenSymbol}`);
-  if (chainOwner) {
-    setText("owner-address", shortenAddress(chainOwner));
-    setTitle("owner-address", chainOwner);
-  } else {
-    setText("owner-address", "Unavailable");
-    setTitle("owner-address", "");
-  }
+  renderAuthoritySummary();
   renderOwnerActions();
   updateFormAvailability();
 
@@ -1101,6 +1337,29 @@ async function refreshContractState(): Promise<void> {
     setStatus("Unable to read this contract on the current network.", "warning");
   } else {
     setNotice(configNotice, undefined);
+  }
+}
+
+function renderAuthoritySummary(): void {
+  const label = byId<HTMLElement>("owner-label");
+  if (topology === "modular" && authorityAddress) {
+    label.textContent = "Authority module";
+    setText("owner-address", shortenAddress(authorityAddress));
+    setTitle("owner-address", authorityAddress);
+    const permissionless = authorityIsNull;
+    const mode = permissionless ? "permissionless (null authority)" : authorityOwner ? `owned by ${shortenAddress(authorityOwner)}` : "custom authority";
+    const finalized = moduleSetFinalized ? " · module set finalized" : "";
+    const bridge = bridgeAddress ? ` · bridge ${shortenAddress(bridgeAddress)}` : "";
+    setText("owner-status", `${mode}${finalized}${bridge}`);
+    return;
+  }
+  label.textContent = "Contract owner";
+  if (ownerAddress) {
+    setText("owner-address", shortenAddress(ownerAddress));
+    setTitle("owner-address", ownerAddress);
+  } else {
+    setText("owner-address", "Unavailable");
+    setTitle("owner-address", "");
   }
 }
 
@@ -1197,21 +1456,31 @@ function attachPublicHandlers(): void {
   formById("withdraw-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = formById("withdraw-form");
-    await runTransaction(form, "Withdraw", () => writeContract("widthdraw", [
+    const args = [
       parseAddress(getInput(form, "token"), "Underlying token"),
       parseUint(getInput(form, "amount"), "Amount"),
       parseAddress(getInput(form, "target"), "Target"),
-    ]));
+    ] as const;
+    await runTransaction(form, "Withdraw", () =>
+      topology === "modular"
+        ? writeCall(requireContractAddress(), modularCoreAbi, "withdraw", args)
+        : writeContract("widthdraw", args),
+    );
   });
 
   formById("withdraw-approve-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = formById("withdraw-approve-form");
-    await runTransaction(form, "Withdraw + approve", () => writeContract("widthdrawApprove", [
+    const args = [
       parseAddress(getInput(form, "token"), "Underlying token"),
       parseUint(getInput(form, "amount"), "Amount"),
       parseAddress(getInput(form, "target"), "Target / spender"),
-    ]));
+    ] as const;
+    await runTransaction(form, "Withdraw + approve", () =>
+      topology === "modular"
+        ? writeCall(requireContractAddress(), modularCoreAbi, "withdrawApprove", args)
+        : writeContract("widthdrawApprove", args),
+    );
   });
 
   formById("crosschain-form").addEventListener("submit", async (event) => {
@@ -1227,7 +1496,9 @@ function attachPublicHandlers(): void {
       if (getCheckbox(form, "payGas")) {
         gas = { payment: await buildGasPayment(destChainId, sender, to, recipient, amount), gasEth: getOptionalInput(form, "gasAmount") };
       }
-      const sent = await runTransaction(form, "Cross-chain transfer", () => writeContract("crosschainTransfer", [to, amount]));
+      const sent = await runTransaction(form, "Cross-chain transfer", () =>
+        topology === "modular" ? writeBridge("crosschainTransfer", [to, amount]) : writeContract("crosschainTransfer", [to, amount]),
+      );
       if (sent && gas) {
         await runTransaction(form, "Destination gas payment", () => submitGasPayment(gas!.payment, gas!.gasEth));
       }
@@ -1252,7 +1523,11 @@ function attachPublicHandlers(): void {
       if (getCheckbox(form, "payGas")) {
         gas = { payment: await buildGasPayment(destChainId, from, to, recipient, amount), gasEth: getOptionalInput(form, "gasAmount") };
       }
-      const sent = await runTransaction(form, "Cross-chain transfer from", () => writeContract("crosschainTransferFrom", [from, to, amount]));
+      const sent = await runTransaction(form, "Cross-chain transfer from", () =>
+        topology === "modular"
+          ? writeBridge("crosschainTransferFrom", [from, to, amount])
+          : writeContract("crosschainTransferFrom", [from, to, amount]),
+      );
       if (sent && gas) {
         await runTransaction(form, "Destination gas payment", () => submitGasPayment(gas!.payment, gas!.gasEth));
       }
@@ -1274,11 +1549,16 @@ function attachPublicHandlers(): void {
   formById("receive-message-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = formById("receive-message-form");
-    await runTransaction(form, "Gateway message", () => writeContract("receiveMessage", [
+    const args = [
       parseBytes32(getInput(form, "receiveId"), "Receive ID"),
       parseBytes(getInput(form, "sender"), "Sender bytes"),
       parseBytes(getInput(form, "payload"), "Payload bytes"),
-    ]));
+    ] as const;
+    await runTransaction(form, "Gateway message", () =>
+      topology === "modular"
+        ? writeBridge("receiveMessage", args)
+        : writeContract("receiveMessage", args),
+    );
   });
 }
 
@@ -1286,9 +1566,12 @@ function attachOwnerHandlers(): void {
   formById("add-chain-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = formById("add-chain-form");
-    await runTransaction(form, "Add chain", () => writeContract("addChain", [
-      parseAddress(getInput(form, "gateway"), "Gateway"),
-      parseUint(getInput(form, "chainId"), "Chain ID"),
+    const gateway = parseAddress(getInput(form, "gateway"), "Gateway");
+    const chain = parseUint(getInput(form, "chainId"), "Chain ID");
+    await runTransaction(form, "Add chain", () =>
+      topology === "modular" ? writeBridge("addChain", [gateway, chain]) : writeContract("addChain", [
+      gateway,
+      chain,
     ]));
   });
 
@@ -1322,6 +1605,24 @@ function attachOwnerHandlers(): void {
     event.preventDefault();
     const form = formById("renounce-form");
     await runTransaction(form, "Renounce ownership", () => writeContract("renounceOwnership", []));
+  });
+
+  formById("set-authority-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = formById("set-authority-form");
+    await runTransaction(form, "Set authority", () =>
+      writeCall(requireContractAddress(), modularCoreAbi, "setAuthority", [
+        parseAddress(getInput(form, "next"), "New authority module"),
+      ]),
+    );
+  });
+
+  formById("finalize-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = formById("finalize-form");
+    await runTransaction(form, "Finalize module set", () =>
+      writeCall(requireContractAddress(), modularCoreAbi, "finalizeModuleSet", []),
+    );
   });
 }
 

@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.26;
+
+import {Script} from "forge-std/Script.sol";
+import {console} from "forge-std/console.sol";
+import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import {IERC4626} from "openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
+import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
+import {AxelarGatewayAdapter} from "@openzeppelin/community-contracts/crosschain/axelar/AxelarGatewayAdapter.sol";
+import {IAxelarGateway} from "@axelar-network/axelar-gmp-sdk-solidity/contracts/interfaces/IAxelarGateway.sol";
+import {ModularTokenCore} from "../src/core/ModularTokenCore.sol";
+import {OwnedAuthority} from "../src/modules/OwnedAuthority.sol";
+import {NullAuthority} from "../src/modules/NullAuthority.sol";
+import {ERC7786BridgeModule} from "../src/modules/ERC7786BridgeModule.sol";
+import {ERC4626PositionModule} from "../src/modules/ERC4626PositionModule.sol";
+import {IAuthorityModule} from "../src/interfaces/IAuthorityModule.sol";
+import {ModuleCapabilities} from "../src/interfaces/IModule.sol";
+
+interface ICreateX {
+    function deployCreate2(bytes32 salt, bytes memory initCode) external payable returns (address);
+}
+
+/// @notice Deploys the modular topology (authority, core, bridge, adapter, positions)
+/// deterministically via CreateX. PROFILE=minimal skips bridge/adapter/positions.
+/// FINALIZE=1 freezes the module set; RENOUNCE=1 points the core at NullAuthority.
+contract DeployModularScript is Script {
+    ICreateX constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
+
+    bytes32 constant CORE_SALT = keccak256("goatcoin-modular-core");
+    bytes32 constant AUTHORITY_SALT = keccak256("goatcoin-authority");
+    bytes32 constant NULL_AUTHORITY_SALT = keccak256("goatcoin-null-authority");
+    bytes32 constant BRIDGE_SALT = keccak256("goatcoin-bridge");
+    bytes32 constant ADAPTER_SALT = keccak256("goatcoin-axelar-adapter");
+
+    struct ChainConfig {
+        uint256 chainId;
+        string axelarId;
+        address axelarGateway;
+        address weth;
+        address usdc;
+    }
+
+    function chains() internal pure returns (ChainConfig[] memory all) {
+        all = new ChainConfig[](4);
+        all[0] = ChainConfig(
+            1,
+            "Ethereum",
+            0x4F4495243837681061C4743b74B3eEdf548D56A5,
+            0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2,
+            0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48
+        );
+        all[1] = ChainConfig(
+            10,
+            "optimism",
+            0xe432150cce91c13a887f7D836923d5597adD8E31,
+            0x4200000000000000000000000000000000000006,
+            0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85
+        );
+        all[2] = ChainConfig(
+            42161,
+            "arbitrum",
+            0xe432150cce91c13a887f7D836923d5597adD8E31,
+            0x82aF49447D8a07e3bd95BD0d56f35241523fBab1,
+            0xaf88d065e77c8cC2239327C5EDb3A432268e5831
+        );
+        all[3] = ChainConfig(
+            8453,
+            "base",
+            0xe432150cce91c13a887f7D836923d5597adD8E31,
+            0x4200000000000000000000000000000000000006,
+            0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
+        );
+    }
+
+    function currentChain() internal view returns (ChainConfig memory) {
+        ChainConfig[] memory all = chains();
+        for (uint256 i = 0; i < all.length; ++i) {
+            if (all[i].chainId == block.chainid) return all[i];
+        }
+        revert("unsupported chain");
+    }
+
+    /// @dev CreateX guards caller-supplied "random" salts as keccak256(salt); see Deploy.s.sol.
+    function create2Address(bytes32 salt, bytes memory initCode) internal pure returns (address) {
+        bytes32 guardedSalt = keccak256(abi.encode(salt));
+        return address(
+            uint160(
+                uint256(keccak256(abi.encodePacked(bytes1(0xff), address(CREATEX), guardedSalt, keccak256(initCode))))
+            )
+        );
+    }
+
+    function authorityInitCode(address owner) internal pure returns (bytes memory) {
+        return abi.encodePacked(type(OwnedAuthority).creationCode, abi.encode(owner));
+    }
+
+    function nullAuthorityInitCode() internal pure returns (bytes memory) {
+        return type(NullAuthority).creationCode;
+    }
+
+    function coreInitCode(address authority, address holder, string memory name, string memory symbol)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return abi.encodePacked(
+            type(ModularTokenCore).creationCode, abi.encode(IAuthorityModule(authority), holder, name, symbol)
+        );
+    }
+
+    function bridgeInitCode(address core) internal pure returns (bytes memory) {
+        return abi.encodePacked(type(ERC7786BridgeModule).creationCode, abi.encode(core));
+    }
+
+    function adapterInitCode(address axelarGateway, address owner) internal pure returns (bytes memory) {
+        return
+            abi.encodePacked(type(AxelarGatewayAdapter).creationCode, abi.encode(IAxelarGateway(axelarGateway), owner));
+    }
+
+    function adapterAddressFor(ChainConfig memory cfg, address owner) internal pure returns (address) {
+        return create2Address(ADAPTER_SALT, adapterInitCode(cfg.axelarGateway, owner));
+    }
+
+    function deployCreate2Once(bytes32 salt, bytes memory initCode) internal returns (address addr) {
+        addr = create2Address(salt, initCode);
+        if (addr.code.length == 0) {
+            require(CREATEX.deployCreate2(salt, initCode) == addr, "CreateX address mismatch");
+        } else {
+            console.log("already deployed:", addr);
+        }
+    }
+
+    function run() public {
+        address deployer = vm.envAddress("DEPLOYER");
+        string memory profile = vm.envOr("PROFILE", string("full"));
+        bool minimal = keccak256(bytes(profile)) == keccak256("minimal");
+        bool finalize = vm.envOr("FINALIZE", false);
+        bool renounce = vm.envOr("RENOUNCE", false);
+        string memory name = vm.envOr("TOKEN_NAME", string("GoatCoin"));
+        string memory symbol = vm.envOr("TOKEN_SYMBOL", string("GOAT"));
+
+        ChainConfig memory local = currentChain();
+        ChainConfig[] memory all = chains();
+
+        vm.startBroadcast(deployer);
+
+        address authority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode(deployer));
+        address nullAuthority = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
+        ModularTokenCore core =
+            ModularTokenCore(deployCreate2Once(CORE_SALT, coreInitCode(authority, deployer, name, symbol)));
+
+        ERC7786BridgeModule bridge;
+        AxelarGatewayAdapter adapter;
+        if (!minimal) {
+            bridge = ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(address(core))));
+            adapter =
+                AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+
+            core.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
+
+            for (uint256 i = 0; i < all.length; ++i) {
+                ChainConfig memory remote = all[i];
+                if (remote.chainId == block.chainid) continue;
+
+                try adapter.getAxelarChain(InteroperableAddress.formatEvmV1(remote.chainId)) returns (string memory) {}
+                catch {
+                    adapter.registerChainEquivalence(InteroperableAddress.formatEvmV1(remote.chainId), remote.axelarId);
+                }
+                try adapter.getRemoteGateway(InteroperableAddress.formatEvmV1(remote.chainId)) returns (bytes memory) {}
+                catch {
+                    adapter.registerRemoteGateway(
+                        InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
+                    );
+                }
+                bridge.addChain(address(adapter), remote.chainId);
+            }
+
+            core.addMargin(IERC20(local.weth), 3);
+            core.addMargin(IERC20(local.usdc), 2);
+
+            // Optional EIP-4626 reserve positions: comma-separated vault addresses per asset.
+            address wethVault = vm.envOr("WETH_VAULT", address(0));
+            address usdcVault = vm.envOr("USDC_VAULT", address(0));
+            if (wethVault != address(0)) {
+                ERC4626PositionModule wethPosition = new ERC4626PositionModule(IERC4626(wethVault));
+                core.registerPositionModule(IERC20(local.weth), wethPosition);
+            }
+            if (usdcVault != address(0)) {
+                ERC4626PositionModule usdcPosition = new ERC4626PositionModule(IERC4626(usdcVault));
+                core.registerPositionModule(IERC20(local.usdc), usdcPosition);
+            }
+        }
+
+        if (finalize) core.finalizeModuleSet();
+        if (renounce) core.setAuthority(IAuthorityModule(nullAuthority));
+
+        vm.stopBroadcast();
+        console.log("authority:", authority);
+        console.log("nullAuthority:", nullAuthority);
+        console.log("core:", address(core));
+        if (!minimal) {
+            console.log("bridge:", address(bridge));
+            console.log("adapter:", address(adapter));
+        }
+    }
+}

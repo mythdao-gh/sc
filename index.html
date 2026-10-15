@@ -70,7 +70,7 @@
               <span class="stat-detail" id="account-address">No wallet connected</span>
             </article>
             <article class="stat-card">
-              <span class="stat-label">Contract owner</span>
+              <span class="stat-label" id="owner-label">Contract owner</span>
               <strong class="stat-value mono" id="owner-address">—</strong>
               <span class="stat-detail" id="owner-status">Ownership is checked on-chain</span>
             </article>
@@ -204,6 +204,12 @@
               <form class="action-card" id="deploy-form" data-deploy-form>
                 <div class="card-heading"><h3>Deploy Token</h3><span class="function-name">CreateX · CREATE2</span></div>
                 <p class="field-help" id="deploy-explainer">With the Forge defaults, this uses the same salt and bytecode as script/Deploy.s.sol; the predicted address updates with your constructor inputs.</p>
+                <label>Topology
+                  <select name="topology">
+                    <option value="legacy" selected>Legacy monolith (Token.sol)</option>
+                    <option value="modular">Modular core + OwnedAuthority</option>
+                  </select>
+                </label>
                 <label>Owner <input name="owner" type="text" placeholder="0x…" autocomplete="off" required /></label>
                 <label>Salt <input name="salt" type="text" value="goatcoin" autocomplete="off" required /></label>
                 <label>Name <input name="name" type="text" value="GoatCoin" required /></label>
@@ -251,17 +257,29 @@
                 <label>Margin bits <input name="amount" type="text" inputmode="numeric" placeholder="1" required /></label>
                 <button class="button button-owner" type="submit">Subtract margin</button>
               </form>
-              <form class="action-card owner-card" id="transfer-owner-form" data-write-form>
+              <form class="action-card owner-card" id="transfer-owner-form" data-write-form data-legacy-only>
                 <div class="card-heading"><h3>Transfer ownership</h3><span class="function-name">transferOwnership</span></div>
                 <label>New owner <input name="newOwner" type="text" placeholder="0x…" autocomplete="off" required /></label>
                 <p class="field-help">The current wallet will lose access after confirmation.</p>
                 <button class="button button-owner" type="submit">Transfer ownership</button>
               </form>
-              <form class="action-card owner-card danger-card" id="renounce-form" data-write-form>
+              <form class="action-card owner-card danger-card" id="renounce-form" data-write-form data-legacy-only>
                 <div class="card-heading"><h3>Renounce ownership</h3><span class="function-name">renounceOwnership</span></div>
                 <p class="field-help">This permanently removes the owner and disables all owner-gated functions.</p>
                 <label class="checkbox-label"><input name="confirm" type="checkbox" required /> I understand this cannot be undone.</label>
                 <button class="button button-danger" type="submit">Renounce ownership</button>
+              </form>
+              <form class="action-card owner-card hidden" id="set-authority-form" data-write-form data-modular-only>
+                <div class="card-heading"><h3>Set authority</h3><span class="function-name">setAuthority</span></div>
+                <label>New authority module <input name="next" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <p class="field-help">Use the canonical NullAuthority address to renounce: this cannot be undone.</p>
+                <button class="button button-owner" type="submit">Set authority</button>
+              </form>
+              <form class="action-card owner-card danger-card hidden" id="finalize-form" data-write-form data-modular-only>
+                <div class="card-heading"><h3>Finalize module set</h3><span class="function-name">finalizeModuleSet</span></div>
+                <p class="field-help">Freezes module registration after a health check. Margins and authority stay tunable.</p>
+                <label class="checkbox-label"><input name="confirm" type="checkbox" required /> I understand this cannot be undone.</label>
+                <button class="button button-danger" type="submit">Finalize module set</button>
               </form>
             </div>
           </section>

@@ -27,6 +27,13 @@ export function saltFromText(value: string): Hex {
 
 export const DEPLOY_SALT: Hex = saltFromText(DEFAULT_TOKEN_SALT);
 
+/** Salts for the modular topology; shared with script/DeployModular.s.sol. */
+export const MODULAR_CORE_SALT: Hex = saltFromText("goatcoin-modular-core");
+export const AUTHORITY_SALT: Hex = saltFromText("goatcoin-authority");
+export const NULL_AUTHORITY_SALT: Hex = saltFromText("goatcoin-null-authority");
+export const BRIDGE_SALT: Hex = saltFromText("goatcoin-bridge");
+export const ADAPTER_SALT: Hex = saltFromText("goatcoin-axelar-adapter");
+
 export type DeploymentUrlConfig = {
   salt: string;
   name: string;

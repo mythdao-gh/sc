@@ -6,7 +6,22 @@ import { expect, test, type Page } from "@playwright/test";
 const rpcUrl = "http://127.0.0.1:8545";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-type Deployment = { address: string; owner: string; adapter: string; gasService: string };
+type Deployment = {
+  address: string;
+  owner: string;
+  adapter: string;
+  gasService: string;
+  modular: {
+    core: string;
+    authority: string;
+    nullAuthority: string;
+    bridge: string;
+    gateway: string;
+    underlying: string;
+    vault: string;
+    position: string;
+  };
+};
 
 /** The webServer (tests/e2e/server.mjs) writes this after deploying; read lazily per test. */
 function loadDeployment(): Deployment {
@@ -164,6 +179,111 @@ test("cross-chain transfer without gas prepayment skips the gas call", async ({ 
   await page.locator("#crosschain-form button[type=submit]").click();
 
   await expect(page.locator("#status-notice")).toHaveText("Cross-chain transfer confirmed.", { timeout: 30_000 });
+});
+
+async function gotoModularDashboard(page: Page): Promise<void> {
+  const { modular } = loadDeployment();
+  await page.addInitScript((core) => {
+    sessionStorage.setItem("goatcoin.session-deployment.31337", core);
+  }, modular.core);
+  await page.goto("/");
+}
+
+test("modular dashboard shows authority status and authority-gated admin", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await gotoModularDashboard(page);
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+
+  await expect(page.locator("#token-name")).toHaveText("GoatCoin");
+  await expect(page.locator("#owner-label")).toHaveText("Authority module");
+  await expect(page.locator("#owner-status")).toContainText("owned by");
+  await expect(page.locator("#owner-status")).toContainText("bridge");
+  await expect(page.locator("#owner-panel")).toBeVisible();
+  await expect(page.locator("#set-authority-form")).toBeVisible();
+  await expect(page.locator("#finalize-form")).toBeVisible();
+  await expect(page.locator("#transfer-owner-form")).toBeHidden();
+  await expect(page.locator("#renounce-form")).toBeHidden();
+
+  await page.locator("#wallet-select").selectOption("anvil-viewer");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeHidden();
+  await expect(page.locator("#owner-status")).toHaveText("Connected wallet is not authorized by the authority module");
+});
+
+test("modular cross-chain transfer routes through the bridge module", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await gotoModularDashboard(page);
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeVisible();
+
+  await page.locator("#crosschain-form input[name=destChain]").fill("2");
+  await page.locator("#crosschain-form input[name=to]").fill(recipient);
+  await page.locator("#crosschain-form input[name=amount]").fill("0.1");
+  await page.locator("#crosschain-form input[name=payGas]").uncheck();
+  await page.locator("#crosschain-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Cross-chain transfer confirmed.", { timeout: 30_000 });
+});
+
+test("modular withdrawal sources vault liquidity through the position module", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await gotoModularDashboard(page);
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeVisible();
+
+  const { modular } = loadDeployment();
+  await page.locator("#withdraw-form input[name=token]").fill(modular.underlying);
+  await page.locator("#withdraw-form input[name=amount]").fill("1");
+  await page.locator("#withdraw-form input[name=target]").fill(recipient);
+  await page.locator("#withdraw-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Withdraw confirmed.", { timeout: 30_000 });
+});
+
+test("modular renounce flips the dashboard to permissionless", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await gotoModularDashboard(page);
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(page.locator("#owner-panel")).toBeVisible();
+
+  const { modular } = loadDeployment();
+  await page.locator("#set-authority-form input[name=next]").fill(modular.nullAuthority);
+  await page.locator("#set-authority-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Set authority confirmed.", { timeout: 30_000 });
+
+  await expect(page.locator("#owner-panel")).toBeHidden();
+  await expect(page.locator("#owner-status")).toHaveText("Permissionless: null authority");
+});
+
+test("deploys a minimal modular profile from the browser wallet", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+
+  await page.locator("#deploy-form select[name=topology]").selectOption("modular");
+  await page.locator("#deploy-form input[name=name]").fill("Modular Test");
+  await page.locator("#deploy-form input[name=symbol]").fill("MOD");
+  await page.locator("#deploy-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Modular core deployment confirmed.", { timeout: 60_000 });
+
+  const result = await page.locator("#deploy-result").textContent();
+  const match = result?.match(/Address: (0x[a-fA-F0-9]{40})/);
+  expect(match).not.toBeNull();
+  const deployedAddress = match?.[1];
+  if (!deployedAddress) throw new Error("The deploy result did not contain an address.");
+
+  const artifact = JSON.parse(
+    readFileSync(path.resolve(here, "../../out/ModularTokenCore.sol/ModularTokenCore.json"), "utf8"),
+  ) as { deployedBytecode: { object: string } };
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [deployedAddress, "latest"] }),
+  });
+  const body = await response.json() as { result?: string };
+  expect(body.result?.toLowerCase()).toBe(artifact.deployedBytecode.object.toLowerCase());
+
+  await page.locator("#use-deployment-button").click();
+  await expect(page.locator("#token-name")).toHaveText("Modular Test");
+  await expect(page.locator("#owner-label")).toHaveText("Authority module");
 });
 
 test("deploys from the browser wallet with Forge-identical bytecode", async ({ page }) => {

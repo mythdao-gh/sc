@@ -7,6 +7,12 @@ import {IAuthorityModule} from "../interfaces/IAuthorityModule.sol";
 ///         core's authority here is the renunciation handoff; it cannot be reversed
 ///         because no caller can ever pass this module's check.
 contract NullAuthority is IAuthorityModule {
+    /// @dev Marker so UIs and indexers can label permissionless deployments honestly,
+    ///      independent of how this module was deployed.
+    function isNullAuthority() external pure returns (bool) {
+        return true;
+    }
+
     function isAuthorized(address, bytes4) external pure returns (bool) {
         return false;
     }
