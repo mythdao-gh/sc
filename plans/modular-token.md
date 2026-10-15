@@ -1,0 +1,176 @@
+# Modular token architecture plan
+
+**Status**: proposed
+**Version**: 1
+**Date**: 2026-10-15
+
+**Verdict**: Build a new modular deployment shape instead of adding more features to the monolith. Keep the core responsible for ERC-20 balances, supply, reserve accounting, and guarded module calls. Move passive positions and cross-chain transport into modules.
+
+**Cost**: This adds a module host, reserve-position interfaces, an ERC-4626 adapter, a bridge module, new deployment topology, and a second verification layer. Existing immutable deployments remain supported rather than being migrated in place.
+
+**Next action**: Build the core/module seam with a fake synchronous position module. Prove supply, reserve, and withdrawal postconditions before integrating a real vault or bridge.
+
+## 1. Requirements
+
+- **R-1 Smaller core with a capability seam** — user request; current token combines ERC-20 accounting, reserve management, ownership, and ERC-7786 transport.
+- **R-2 Permissionless module-managed mode** — user request; native ownership must be safely renounced after setup.
+- **R-3 Passive position accounting** — user request; reserves must be usable in places that can produce passive advantage without hiding losses.
+- **R-4 EIP-4626 vault support** — user request; [EIP-4626](https://eips.ethereum.org/EIPS/eip-4626) defines the external vault interface.
+- **R-5 Extensible strategy adapters** — user request; future lending, staking, or liquidity positions must not enlarge the core.
+- **R-6 Cross-chain transport as a module** — user request; current ERC-7786 and Axelar behavior is built into the token.
+- **R-7 Deployment, UI, and compatibility path** — repository constraint; existing deployments are immutable and the dashboard knows the current monolith ABI.
+
+## 2. The approach, requirement by requirement
+
+### R-1 Smaller core with a capability seam
+
+- **Approach**: Keep ERC-20 balances, total supply, reserve valuation, checked minting, checked burning, and user deposit/withdrawal accounting in the core. Add a narrow capability-scoped module interface instead of delegatecall or arbitrary module calls.
+- **Touches**: token core, module host, reserve accounting, deployment topology.
+- **Test seam**: the core interface with fake modules and mock ERC-20 assets.
+- **Acceptance**: [ ] core works without bridge code  [ ] modules cannot mint or burn without a capability  [ ] supply and reserve invariants hold  [ ] no arbitrary external call path exists
+- **Hard part**: granting modules enough authority to manage state without recreating an owner with unrestricted power.
+
+### R-2 Permissionless module-managed mode
+
+- **Approach**: Use a one-way bootstrap handoff. The native owner installs and configures the complete module set, finalizes the set, and then renounces ownership. After finalization, public module operations enforce their own limits and the core exposes no owner backdoor.
+- **Touches**: ownership, module registry, capability state, deployment setup, dashboard status.
+- **Test seam**: an integration test that finalizes the handoff and calls the module paths from unrelated accounts.
+- **Acceptance**: [ ] handoff rejects missing required capabilities  [ ] owner becomes the zero address  [ ] configured modules still operate  [ ] owner-only paths cannot operate  [ ] the handoff cannot be reversed
+- **Hard part**: preventing a premature renunciation from permanently freezing deposits, withdrawals, reserves, or safety controls.
+
+### R-3 Passive position accounting
+
+- **Approach**: Define a position module that binds one underlying asset to synchronous positions. It reports realizable managed assets and can move assets into or out of positions. The core values an asset as idle balance plus the registered position value.
+- **Touches**: reserve valuation, position registry, withdrawal liquidity, asset movement.
+- **Test seam**: a fake position module that can earn yield, lose value, and refuse liquidity.
+- **Acceptance**: [ ] yield increases the exchange value  [ ] losses reduce the exchange value  [ ] one position is not counted twice  [ ] deposits use pre-operation value  [ ] unready liquidity causes a revert
+- **Hard part**: defining a realizable value that cannot silently diverge from the asset balance available in the same transaction.
+
+### R-4 EIP-4626 vault support
+
+- **Approach**: Add an adapter for synchronous EIP-4626 vaults. It uses `asset`, `totalAssets`, `preview`, and `max` methods for planning, then measures the actual asset balance delta. A withdrawal succeeds only when the expected underlying balance is immediately present.
+- **Touches**: EIP-4626 adapter, safe token transfers, preview and limit handling, vault integration tests.
+- **Test seam**: a mock EIP-4626 vault with fees, rounding, limits, yield, losses, and changing share prices.
+- **Acceptance**: [ ] compliant vaults can receive reserves  [ ] `totalAssets` affects exchange value  [ ] preview and max limits are respected  [ ] withdrawal returns at least the expected balance delta  [ ] short or delayed output reverts atomically  [ ] fee and rounding behavior is covered
+- **Hard part**: EIP-4626 previews are estimates, and some vaults are asynchronous or manipulable; the first adapter must reject those cases rather than promise instant liquidity.
+
+### R-5 Extensible strategy adapters
+
+- **Approach**: Reuse the position interface for lending, staking, liquidity, and other passive strategies. Keep protocol-specific valuation and exit logic inside adapters. Ship the EIP-4626 adapter first and leave future adapters outside the core.
+- **Touches**: adapter interface, module registry, strategy documentation, mock integrations.
+- **Test seam**: the same position interface with independent fake adapters.
+- **Acceptance**: [ ] a new adapter needs no core change  [ ] each adapter names one underlying asset  [ ] every adapter reports and exits synchronously  [ ] strategy losses are reflected  [ ] an adapter cannot move another asset  [ ] permissionless operation cannot bypass the registry
+- **Hard part**: third-party strategy risk cannot be solved by the core; registration, valuation, liquidity, and emergency behavior must be explicit.
+
+### R-6 Cross-chain transport as a module
+
+- **Approach**: Remove cross-chain inheritance and link storage from the core. A bridge module owns gateway links, ERC-7930 encoding, message authorization, replay protection, and remote configuration. It uses only capability-scoped core burn and mint calls.
+- **Touches**: bridge module, ERC-7786 adapter, gateway authorization, core mint and burn capabilities, cross-chain deployment.
+- **Test seam**: the existing mock gateway and Axelar fork tests routed through the bridge module.
+- **Acceptance**: [ ] core has no bridge entrypoints  [ ] bridge sends burn exactly once  [ ] only an authorized remote message can mint  [ ] replay protection remains intact  [ ] payload and destination checks remain unchanged  [ ] non-bridge modules cannot mint or burn
+- **Hard part**: preserving the current Axelar message semantics while removing bridge assumptions from the core and keeping deterministic addresses explainable.
+
+### R-7 Deployment, UI, and compatibility path
+
+- **Approach**: Add a modular deployment profile that deploys the core, registry, reserve modules, and optional bridge module as separate contracts. Keep the old monolith ABI and dashboard path for existing addresses. Teach new deployments to report module capabilities and ownerless status.
+- **Touches**: deployment script, deterministic salts, frontend ABI and discovery, browser tests, migration documentation.
+- **Test seam**: local Anvil deployment plus Forge unit, invariant, fork, and browser comparison tests.
+- **Acceptance**: [ ] minimal core can deploy without a bridge  [ ] full profile configures passive and bridge modules  [ ] permissionless finalization is reproducible  [ ] old deployments still work  [ ] UI routes module actions correctly  [ ] deterministic addresses are documented and tested
+- **Hard part**: the new topology changes addresses and transaction surfaces, so migration must be explicit rather than pretending the immutable monolith can be upgraded.
+
+## 3. Phases
+
+### Phase 1 — A core that can be managed by a module
+
+**Covers**: R-1 Smaller core with a capability seam and R-3 Passive position accounting.
+
+**Goal**: A minimal core can use a fake position module and complete a deposit and withdrawal while preserving supply and reserve invariants.
+
+**Tasks**
+
+- Define capability-scoped core and module interfaces
+- Move reserve valuation behind one managed-balance path
+- Add a fake synchronous position module with yield and loss modes
+- Route deposit and withdrawal through idle and positioned assets
+- Prove conservation with unit, fuzz, and invariant tests
+
+**Proof**: Forge tests show the core works without bridge code, counts position value once, and reverts when expected liquidity is unavailable.
+
+**Not here**: EIP-4626-specific behavior, permissionless finalization, and cross-chain transport.
+
+### Phase 2 — A vault position that pays out immediately
+
+**Covers**: R-4 EIP-4626 vault support and R-5 Extensible strategy adapters.
+
+**Goal**: A compliant EIP-4626 vault can hold reserves, accrue value, and satisfy a synchronous withdrawal or revert atomically.
+
+**Tasks**
+
+- Implement the EIP-4626 position adapter
+- Use preview and max methods without treating them as guarantees
+- Measure actual asset deltas around deposits and withdrawals
+- Add a mock vault for fees, rounding, limits, yield, and loss
+- Document synchronous-only and unsupported asynchronous vaults
+
+**Proof**: Integration tests show expected balance deltas, correct rounding, and atomic failure for short or delayed output.
+
+**Not here**: production protocol adapters, cross-chain messages, or ownerless module handoff.
+
+### Phase 3 — Ownership becomes a bootstrap step
+
+**Covers**: R-2 Permissionless module-managed mode.
+
+**Goal**: The configured module set can manage the core after native ownership is irreversibly renounced.
+
+**Tasks**
+
+- Add bootstrap, configured, and finalized module states
+- Validate capabilities before allowing finalization
+- Route margin, position, and module administration through capabilities
+- Add the one-way owner renunciation and handoff event
+- Test arbitrary callers against every permissionless operation
+
+**Proof**: An integration test observes owner zero, successful module operations, rejected owner paths, and an irreversible handoff.
+
+**Not here**: adding new modules after finalization or changing strategy valuation semantics.
+
+### Phase 4 — Bridging leaves the core
+
+**Covers**: R-6 Cross-chain transport as a module.
+
+**Goal**: A bridge-free core and a separately configured ERC-7786 bridge module preserve current cross-chain behavior.
+
+**Tasks**
+
+- Remove bridge inheritance and link state from the core
+- Implement bridge send, receive, authorization, and replay handling
+- Restrict bridge mint and burn calls with explicit capabilities
+- Port mock gateway, invariant, and Axelar fork coverage
+- Compare old and new payload and destination semantics
+
+**Proof**: The bridge module passes existing mock and fork assertions while a core-only deployment compiles and tests without gateway dependencies.
+
+**Not here**: a second bridge provider, asynchronous bridge settlement, or bridge-specific yield strategies.
+
+### Phase 5 — Deploy and use both topologies
+
+**Covers**: R-7 Deployment, UI, and compatibility path, and hardens R-1 Smaller core with a capability seam, R-2 Permissionless module-managed mode, R-4 EIP-4626 vault support, and R-6 Cross-chain transport as a module.
+
+**Goal**: A user can deploy a minimal or full modular topology, finalize it when desired, and use it through the dashboard without breaking old deployments.
+
+**Tasks**
+
+- Add modular deployment profiles and deterministic module salts
+- Register positions and the bridge before optional finalization
+- Add module capability discovery and ownerless status to the dashboard
+- Route vault and bridge actions through their module addresses
+- Add migration, safety, and configuration documentation
+- Compare modular and legacy deployments in Forge and browser tests
+
+**Proof**: Full local deployment, browser flows, Forge invariants, and fork tests pass for the modular profile; the legacy profile remains green.
+
+**Not here**: proxy upgrades, automatic strategy selection, or unreviewed production protocol adapters.
+
+## Changelog
+
+- 2026-10-15 — v1 — Created from the modularity, permissionless ownership, EIP-4626, passive position, and bridge extraction request.
