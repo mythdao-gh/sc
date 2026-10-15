@@ -146,12 +146,19 @@ contract DeployScript is Script {
                 );
             }
 
-            // Link the token to its counterpart through the adapter (idempotent: allowOverride=true).
-            goatcoin.addChain(address(adapter), remote.chainId);
+            // Link the token to its counterpart through the adapter. Skip when the link
+            // already points at this adapter so reuse runs stay cheap.
+            bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
+            try goatcoin.getLink(chainOnly) returns (address gateway, bytes memory) {
+                if (gateway != address(adapter)) goatcoin.addChain(address(adapter), remote.chainId);
+            } catch {
+                goatcoin.addChain(address(adapter), remote.chainId);
+            }
         }
 
-        goatcoin.addMargin(IERC20(local.weth), 3);
-        goatcoin.addMargin(IERC20(local.usdc), 2);
+        // Margins accumulate by design; only set them on a fresh token.
+        if (goatcoin.margin(local.weth) == 0) goatcoin.addMargin(IERC20(local.weth), 3);
+        if (goatcoin.margin(local.usdc) == 0) goatcoin.addMargin(IERC20(local.usdc), 2);
 
         vm.stopBroadcast();
         console.log("token:", address(goatcoin));

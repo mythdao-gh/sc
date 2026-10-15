@@ -9,7 +9,7 @@ import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft
 import {Ownable} from "openzeppelin-contracts/contracts/access/Ownable.sol";
 
 contract Token is ERC20Crosschain, Ownable {
-    mapping(address => uint256) margin;
+    mapping(address => uint256) public margin;
 
     constructor(address owner, string memory name, string memory symbol)
         ERC20(name, symbol)

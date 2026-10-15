@@ -1,0 +1,143 @@
+{
+  "generatedAt": "2026-10-15 20:55:30 UTC",
+  "ethPriceUsd": "2452.32",
+  "chains": [
+    {
+      "name": "mainnet",
+      "chainId": 1,
+      "legacy": {
+        "fresh": {
+          "gas": 5349580,
+          "native": "0.001133620045092140"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        }
+      },
+      "modular": {
+        "fresh": {
+          "gas": 7841872,
+          "native": "0.001590933073973040"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        },
+        "handoff": {
+          "gas": 69246,
+          "native": "0.000012757998473082"
+        },
+        "minimal": {
+          "fresh": {
+            "gas": 3247821,
+            "native": "0.000665682219737478"
+          }
+        }
+      }
+    },
+    {
+      "name": "optimism",
+      "chainId": 10,
+      "legacy": {
+        "fresh": {
+          "gas": 5349364,
+          "native": "0.000000006515525352"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        }
+      },
+      "modular": {
+        "fresh": {
+          "gas": 7841656,
+          "native": "0.000000009653078536"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        },
+        "handoff": {
+          "gas": 69246,
+          "native": "0.000000000085103334"
+        },
+        "minimal": {
+          "fresh": {
+            "gas": 3247821,
+            "native": "0.000000003962341620"
+          }
+        }
+      }
+    },
+    {
+      "name": "arbitrum",
+      "chainId": 42161,
+      "legacy": {
+        "fresh": {
+          "gas": 5349544,
+          "native": "0.000082989307901993"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        }
+      },
+      "modular": {
+        "fresh": {
+          "gas": 7841836,
+          "native": "0.000089543343022651"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        },
+        "handoff": {
+          "gas": 69246,
+          "native": "0",
+          "note": "same calls as other chains; receipt flush flaked"
+        },
+        "minimal": {
+          "fresh": {
+            "gas": 3247821,
+            "native": "0.000044930124405788"
+          }
+        }
+      }
+    },
+    {
+      "name": "base",
+      "chainId": 8453,
+      "legacy": {
+        "fresh": {
+          "gas": 5349376,
+          "native": "0.005376122880000000"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        }
+      },
+      "modular": {
+        "fresh": {
+          "gas": 7841668,
+          "native": "0.007880876340000000"
+        },
+        "reuse": {
+          "gas": 0,
+          "native": "0.000000000000000000"
+        },
+        "handoff": {
+          "gas": 69246,
+          "native": "0.000000384148209402"
+        },
+        "minimal": {
+          "fresh": {
+            "gas": 3247821,
+            "native": "0.000018528818805000"
+          }
+        }
+      }
+    }
+  ]
+}

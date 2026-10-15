@@ -596,6 +596,43 @@ function updateDeployPreview(): void {
   }
 }
 
+type DeployGasReport = {
+  generatedAt: string;
+  chains: Array<{
+    name: string;
+    chainId: number;
+    legacy: { fresh: { gas: number; native: string } };
+    modular: {
+      fresh: { gas: number; native: string };
+      minimal: { fresh: { gas: number; native: string } };
+    };
+  }>;
+};
+
+let deployGasReport: DeployGasReport | undefined;
+
+/** Loads the committed estimator output (estimate-gas.sh) for the deploy panel hint. */
+async function loadDeployGasReport(): Promise<void> {
+  try {
+    const response = await fetch("/deploy-gas.json");
+    if (response.ok) deployGasReport = await response.json() as DeployGasReport;
+  } catch {
+    deployGasReport = undefined;
+  }
+  renderDeployEstimate();
+}
+
+function renderDeployEstimate(): void {
+  const element = byId<HTMLElement>("deploy-estimate");
+  const chain = deployGasReport?.chains.find((entry) => entry.chainId === (chainId ?? selectedChainId));
+  if (!deployGasReport || !chain) {
+    element.textContent = "";
+    return;
+  }
+  element.textContent =
+    `Measured ${deployGasReport.generatedAt}: fresh deploy ≈ ${chain.legacy.fresh.native} ETH (legacy) / ${chain.modular.fresh.native} ETH (modular full) / ${chain.modular.minimal.fresh.native} ETH (modular minimal). Reusing an existing permissionless deployment costs 0 deployment gas.`;
+}
+
 async function refreshCreateXAvailability(): Promise<void> {
   const client = readClient;
   createXAvailable = undefined;
@@ -1641,6 +1678,7 @@ async function switchToChain(targetChainId: number): Promise<void> {
     readClient = createReadClient(targetChainId);
     restoreSessionDeployment(targetChainId);
     renderConnection();
+    renderDeployEstimate();
     await refreshCreateXAvailability();
     await refreshContractState();
     return;
@@ -1818,6 +1856,7 @@ function initialize(): void {
 
   readClient = createReadClient(selectedChainId);
   restoreSessionDeployment(selectedChainId);
+  void loadDeployGasReport();
   if (window.ethereum) {
     registerWallet({ id: "injected", provider: window.ethereum, name: "Browser wallet" });
   }

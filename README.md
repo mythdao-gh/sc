@@ -56,6 +56,12 @@ DEPLOYER=0x… FINALIZE=1 RENOUNCE=1 forge script script/DeployModular.s.sol --b
 
 `WETH_VAULT`/`USDC_VAULT` optionally register EIP-4626 reserve positions. Deterministic addresses are fork-verified in `test/DeployModular.fork.t.sol` and mirrored by the unit suite. Legacy deployments remain immutable and supported; migration means deploying the new topology, never upgrading an existing address in place. The dashboard detects the topology from `authority()`, shows authority/finalized/bridge status, gates admin controls through the authority module, routes cross-chain and withdrawal calls to the right contract, and can deploy a minimal modular profile from the browser.
 
+### Deployment cost estimates
+
+[`estimate-gas.sh`](estimate-gas.sh) measures initial deployment and reuse costs on fresh forks of all four chains and writes the durable report to [`research/deploy-gas-costs.md`](research/deploy-gas-costs.md) plus machine-readable `public/deploy-gas.json` (which the deploy panel displays when present). It covers legacy fresh/reuse, modular full fresh/reuse, the finalize+renounce handoff, and the minimal modular profile; both deploy scripts are idempotent, so the reuse runs measure exactly what re-running costs (zero). After the handoff, permissionless reuse costs no deployment gas at all.
+
+Headline figures (gas is stable across runs; native cost varies with gas price): legacy ≈5.35M gas/chain, modular full ≈7.84M gas/chain, modular minimal ≈3.25M gas/chain, handoff ≈69k gas, reuse = 0.
+
 ## Deployment
 
 [`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; by default, when the deployer is short on native gas it opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.

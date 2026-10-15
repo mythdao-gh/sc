@@ -156,7 +156,9 @@ contract DeployModularScript is Script {
             adapter =
                 AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
 
-            core.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
+            if (core.moduleCapabilities(address(bridge)) == 0) {
+                core.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
+            }
 
             for (uint256 i = 0; i < all.length; ++i) {
                 ChainConfig memory remote = all[i];
@@ -172,27 +174,34 @@ contract DeployModularScript is Script {
                         InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
                     );
                 }
-                bridge.addChain(address(adapter), remote.chainId);
+                // Skip when the link already points at this adapter so reuse runs stay cheap.
+                bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
+                try bridge.getLink(chainOnly) returns (address gateway, bytes memory) {
+                    if (gateway != address(adapter)) bridge.addChain(address(adapter), remote.chainId);
+                } catch {
+                    bridge.addChain(address(adapter), remote.chainId);
+                }
             }
 
-            core.addMargin(IERC20(local.weth), 3);
-            core.addMargin(IERC20(local.usdc), 2);
+            // Margins accumulate by design; only set them on a fresh core.
+            if (core.margin(IERC20(local.weth)) == 0) core.addMargin(IERC20(local.weth), 3);
+            if (core.margin(IERC20(local.usdc)) == 0) core.addMargin(IERC20(local.usdc), 2);
 
             // Optional EIP-4626 reserve positions: comma-separated vault addresses per asset.
             address wethVault = vm.envOr("WETH_VAULT", address(0));
             address usdcVault = vm.envOr("USDC_VAULT", address(0));
-            if (wethVault != address(0)) {
+            if (wethVault != address(0) && address(core.positionModule(IERC20(local.weth))) == address(0)) {
                 ERC4626PositionModule wethPosition = new ERC4626PositionModule(IERC4626(wethVault));
                 core.registerPositionModule(IERC20(local.weth), wethPosition);
             }
-            if (usdcVault != address(0)) {
+            if (usdcVault != address(0) && address(core.positionModule(IERC20(local.usdc))) == address(0)) {
                 ERC4626PositionModule usdcPosition = new ERC4626PositionModule(IERC4626(usdcVault));
                 core.registerPositionModule(IERC20(local.usdc), usdcPosition);
             }
         }
 
-        if (finalize) core.finalizeModuleSet();
-        if (renounce) core.setAuthority(IAuthorityModule(nullAuthority));
+        if (finalize && !core.moduleSetFinalized()) core.finalizeModuleSet();
+        if (renounce && address(core.authority()) != nullAuthority) core.setAuthority(IAuthorityModule(nullAuthority));
 
         vm.stopBroadcast();
         console.log("authority:", authority);

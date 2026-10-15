@@ -26,7 +26,7 @@ test("CreateX address prediction matches the Forge deployment", () => {
   const initCode = buildInitCode(artifact.bytecode.object, forgeDeployer, "GoatCoin", "GOAT");
   assert.equal(
     predictCreateXAddress(initCode).toLowerCase(),
-    "0xc85de16327350425952b690beb5d1adfa42e8923",
+    "0x6b5cea40ef69cc7e2fbdb784b1a7d83f3e5e63c6",
   );
 });
 
