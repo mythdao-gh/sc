@@ -4,18 +4,29 @@ pragma solidity ^0.8.26;
 import {ERC20} from "openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
-import {Ownable} from "openzeppelin-contracts/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol";
+import {IAuthorityModule} from "../interfaces/IAuthorityModule.sol";
 import {IModule, ModuleCapabilities} from "../interfaces/IModule.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
 
-contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
+/// @notice Minimal modular token core. Administrative authorization is delegated to a
+///         pluggable authority module (EOA/multisig, governance, or a null module for
+///         permissionless mode); operational powers live in capability-scoped modules.
+contract ModularTokenCore is ERC20, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     event ModuleRegistered(address indexed module, uint256 capabilities);
     event PositionModuleRegistered(IERC20 indexed asset, IPositionModule indexed module);
+    event AuthorityUpdated(IAuthorityModule indexed previous, IAuthorityModule indexed next);
+    event FeeRecipientUpdated(address indexed previous, address indexed next);
+    event ModuleSetFinalized();
 
     error InvalidAddress();
+    error InvalidAuthority();
+    error AuthorityUnauthorized(address caller);
+    error ModuleSetAlreadyFinalized();
+    error ModuleSetFrozen();
+    error PositionModuleUnhealthy(IERC20 asset, IPositionModule module);
     error ModuleAlreadyRegistered(address module);
     error ModuleNotRegistered(address module);
     error ModuleCapabilityMissing(address module, uint256 capability);
@@ -37,17 +48,68 @@ contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
     uint256 public constant MAX_MARGIN = 64;
     uint256 public constant MODULE_MINT_CAP = 1_000_000_000_000_000_000;
 
+    IAuthorityModule public authority;
+    address public feeRecipient;
+    bool public moduleSetFinalized;
+
     mapping(address module => uint256 capabilities) public moduleCapabilities;
     mapping(IERC20 asset => uint256 bits) public margin;
     mapping(IERC20 asset => IPositionModule module) public positionModule;
+    IPositionModule[] public positionModules;
     uint256 public moduleMinted;
 
-    constructor(address owner, string memory name, string memory symbol) ERC20(name, symbol) Ownable(owner) {
-        if (owner == address(0)) revert InvalidAddress();
-        _mint(owner, 1_000_000_000_000_000_000);
+    constructor(IAuthorityModule authority_, address initialHolder, string memory name, string memory symbol)
+        ERC20(name, symbol)
+    {
+        if (address(authority_).code.length == 0) revert InvalidAuthority();
+        if (initialHolder == address(0)) revert InvalidAddress();
+        authority = authority_;
+        feeRecipient = initialHolder;
+        _mint(initialHolder, 1_000_000_000_000_000_000);
     }
 
-    function registerModule(address module, uint256 capabilities) external onlyOwner {
+    modifier onlyAuthority() {
+        _checkAuthority();
+        _;
+    }
+
+    function _checkAuthority() internal view {
+        if (!authority.isAuthorized(msg.sender, msg.sig)) revert AuthorityUnauthorized(msg.sender);
+    }
+
+    function positionModuleCount() external view returns (uint256) {
+        return positionModules.length;
+    }
+
+    function setAuthority(IAuthorityModule next) external onlyAuthority {
+        if (address(next).code.length == 0) revert InvalidAuthority();
+        emit AuthorityUpdated(authority, next);
+        authority = next;
+    }
+
+    function setFeeRecipient(address next) external onlyAuthority {
+        if (next == address(0)) revert InvalidAddress();
+        emit FeeRecipientUpdated(feeRecipient, next);
+        feeRecipient = next;
+    }
+
+    /// @notice One-way freeze of the module set. Every registered position module must
+    ///         answer a health check first, so a broken module cannot be locked in.
+    function finalizeModuleSet() external onlyAuthority {
+        if (moduleSetFinalized) revert ModuleSetAlreadyFinalized();
+        for (uint256 i = 0; i < positionModules.length; ++i) {
+            IPositionModule module = positionModules[i];
+            try module.totalAssets() returns (uint256) {}
+            catch {
+                revert PositionModuleUnhealthy(module.asset(), module);
+            }
+        }
+        moduleSetFinalized = true;
+        emit ModuleSetFinalized();
+    }
+
+    function registerModule(address module, uint256 capabilities) external onlyAuthority {
+        if (moduleSetFinalized) revert ModuleSetFrozen();
         _registerModule(module, capabilities);
     }
 
@@ -67,7 +129,8 @@ contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
         if (capabilities & capability == 0) revert ModuleCapabilityMissing(module, capability);
     }
 
-    function registerPositionModule(IERC20 asset, IPositionModule module) external onlyOwner {
+    function registerPositionModule(IERC20 asset, IPositionModule module) external onlyAuthority {
+        if (moduleSetFinalized) revert ModuleSetFrozen();
         if (address(module) == address(0)) revert InvalidAddress();
         if (address(module.asset()) != address(asset)) {
             revert PositionModuleAssetMismatch(module, address(asset), address(module.asset()));
@@ -79,14 +142,15 @@ contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
         }
         if (address(positionModule[asset]) != address(0)) revert PositionModuleExists(asset);
         positionModule[asset] = module;
+        positionModules.push(module);
         emit PositionModuleRegistered(asset, module);
     }
 
-    function addMargin(IERC20 asset, uint256 amount) external onlyOwner {
+    function addMargin(IERC20 asset, uint256 amount) external onlyAuthority {
         margin[asset] += amount;
     }
 
-    function subMargin(IERC20 asset, uint256 amount) external onlyOwner {
+    function subMargin(IERC20 asset, uint256 amount) external onlyAuthority {
         if (amount > margin[asset]) {
             margin[asset] = 0;
         } else {
@@ -103,14 +167,13 @@ contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
         }
     }
 
+    /// @dev Callable by the authority (rebalancing) or by the position module itself.
     function allocate(IERC20 asset, uint256 assets) external nonReentrant returns (uint256 positionAmount) {
         address positionAddress = address(positionModule[asset]);
-        if (msg.sender != owner() && msg.sender != positionAddress) {
-            revert ModuleCapabilityMissing(msg.sender, ModuleCapabilities.POSITION_MANAGER);
-        }
         if (positionAddress == address(0)) {
             revert ModuleCapabilityMissing(msg.sender, ModuleCapabilities.POSITION_MANAGER);
         }
+        if (msg.sender != positionAddress) _checkAuthority();
         if (assets == 0) revert DepositAmountRequired();
         uint256 beforeBalance = asset.balanceOf(address(this));
         if (assets > beforeBalance) revert InsufficientManagedAssets(asset, assets, beforeBalance);
@@ -146,7 +209,7 @@ contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
         uint256 received = asset.balanceOf(address(this)) - beforeBalance;
         if (received != amount) revert UnexpectedBalanceDelta(asset, amount, received);
 
-        _mint(owner(), fee);
+        _mint(feeRecipient, fee);
         _mint(target, minted);
     }
 

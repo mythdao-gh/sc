@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
+import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
 import {MockUnderlying} from "../mocks/MockUnderlying.sol";
 
@@ -94,12 +95,14 @@ contract ModularTokenInvariantHandler is Test {
 
 contract ModularTokenCoreInvariantTest is Test {
     ModularTokenCore internal token;
+    OwnedAuthority internal authority;
     MockUnderlying internal underlying;
     MockPositionModule internal position;
     ModularTokenInvariantHandler internal handler;
 
     function setUp() public {
-        token = new ModularTokenCore(address(this), "GoatCoin", "GOAT");
+        authority = new OwnedAuthority(address(this));
+        token = new ModularTokenCore(authority, address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
         token.registerPositionModule(underlying, position);
@@ -129,5 +132,9 @@ contract ModularTokenCoreInvariantTest is Test {
 
     function invariant_managedAssetsAreCountedOnce() public view {
         assertEq(token.managedAssets(underlying), underlying.balanceOf(address(token)) + position.totalAssets());
+    }
+
+    function invariant_authorityIsStable() public view {
+        assertEq(address(token.authority()), address(authority));
     }
 }

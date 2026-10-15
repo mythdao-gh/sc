@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
+import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
 import {ModuleCapabilities} from "../../src/interfaces/IModule.sol";
 import {MockUnderlying} from "../mocks/MockUnderlying.sol";
@@ -30,7 +31,7 @@ contract ModularTokenCoreTest is Test {
     MintBurnModule internal bridge;
 
     function setUp() public {
-        token = new ModularTokenCore(address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
         bridge = new MintBurnModule();
@@ -119,7 +120,8 @@ contract ModularTokenCoreTest is Test {
 
     function test_withdrawRevertsWhenTransferIsShort() public {
         ShortTransferToken shorty = new ShortTransferToken();
-        ModularTokenCore shortToken = new ModularTokenCore(address(this), "Short", "SHORT");
+        ModularTokenCore shortToken =
+            new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "Short", "SHORT");
         MockPositionModule shortPosition = new MockPositionModule(shorty);
         shortToken.registerPositionModule(shorty, shortPosition);
         shorty.mint(address(shortToken), 10 ether);

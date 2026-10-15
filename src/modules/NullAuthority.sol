@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.26;
+
+import {IAuthorityModule} from "../interfaces/IAuthorityModule.sol";
+
+/// @notice The permissionless authority: authorizes nothing, forever. Pointing the
+///         core's authority here is the renunciation handoff; it cannot be reversed
+///         because no caller can ever pass this module's check.
+contract NullAuthority is IAuthorityModule {
+    function isAuthorized(address, bytes4) external pure returns (bool) {
+        return false;
+    }
+}

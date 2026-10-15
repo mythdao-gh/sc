@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {IERC4626} from "openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
+import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {ERC4626PositionModule} from "../../src/modules/ERC4626PositionModule.sol";
 import {MockERC4626Vault} from "../mocks/MockERC4626Vault.sol";
 import {MockUnderlying} from "../mocks/MockUnderlying.sol";
@@ -17,7 +18,7 @@ contract ERC4626PositionModuleTest is Test {
     ERC4626PositionModule internal position;
 
     function setUp() public {
-        token = new ModularTokenCore(address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         vault = new MockERC4626Vault(underlying);
         position = new ERC4626PositionModule(IERC4626(address(vault)));

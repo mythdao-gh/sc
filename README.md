@@ -36,6 +36,12 @@ A modular topology is being built alongside the monolith per [`plans/modular-tok
 
 The first position adapter is [`ERC4626PositionModule`](src/modules/ERC4626PositionModule.sol). It supports synchronous EIP-4626 vaults only: `preview`/`max` methods plan calls, but success is decided by measured balance and share deltas, so a vault whose withdrawal output is short or delayed reverts the whole core withdrawal atomically. Request-based (asynchronous) vaults are unsupported by design.
 
+Authorization in the modular core is itself a module ([`IAuthorityModule`](src/interfaces/IAuthorityModule.sol)). Three modes share one seam:
+
+- **Owned** — [`OwnedAuthority`](src/modules/OwnedAuthority.sol) authorizes one account, which may be an EOA or a multisig.
+- **Governance** — any contract implementing `IAuthorityModule` (a timelock or governor) plugs in without core changes.
+- **Permissionless** — [`NullAuthority`](src/modules/NullAuthority.sol) authorizes nothing. Bootstrap configures the module set, `finalizeModuleSet()` health-checks and freezes it, and pointing the core at the null authority is the irreversible renunciation handoff. User deposits/withdrawals and capability-scoped module operations keep working.
+
 ## Deployment
 
 [`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; by default, when the deployer is short on native gas it opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.

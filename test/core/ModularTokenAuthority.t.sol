@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.26;
+
+import {Test} from "forge-std/Test.sol";
+import {IAuthorityModule} from "../../src/interfaces/IAuthorityModule.sol";
+import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
+import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
+import {NullAuthority} from "../../src/modules/NullAuthority.sol";
+import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
+import {ModuleCapabilities} from "../../src/interfaces/IModule.sol";
+import {MockUnderlying} from "../mocks/MockUnderlying.sol";
+
+contract MintBurnModule {
+    function moduleCapabilities() external pure returns (uint256) {
+        return ModuleCapabilities.MINT_BURN;
+    }
+}
+
+contract ModularTokenAuthorityTest is Test {
+    address internal constant ALICE = address(0xA11CE);
+    address internal constant MULTISIG = address(0x44715);
+
+    OwnedAuthority internal authority;
+    NullAuthority internal nullAuthority;
+    ModularTokenCore internal token;
+    MockUnderlying internal underlying;
+    MockPositionModule internal position;
+
+    function setUp() public {
+        authority = new OwnedAuthority(address(this));
+        nullAuthority = new NullAuthority();
+        token = new ModularTokenCore(authority, address(this), "GoatCoin", "GOAT");
+        underlying = new MockUnderlying();
+        position = new MockPositionModule(underlying);
+    }
+
+    function test_constructorRejectsEoaAuthority() public {
+        vm.expectRevert();
+        new ModularTokenCore(IAuthorityModule(ALICE), address(this), "X", "X");
+    }
+
+    function test_constructorRejectsZeroInitialHolder() public {
+        vm.expectRevert();
+        new ModularTokenCore(authority, address(0), "X", "X");
+    }
+
+    function test_initialSupplyAndFeeRecipientGoToInitialHolder() public view {
+        assertEq(token.balanceOf(address(this)), token.totalSupply());
+        assertEq(token.feeRecipient(), address(this));
+    }
+
+    function test_adminOpsRequireAuthority() public {
+        vm.startPrank(ALICE);
+        vm.expectRevert();
+        token.addMargin(underlying, 3);
+        vm.expectRevert();
+        token.registerModule(address(position), ModuleCapabilities.POSITION_MANAGER);
+        vm.expectRevert();
+        token.setFeeRecipient(ALICE);
+        vm.expectRevert();
+        token.finalizeModuleSet();
+        vm.expectRevert();
+        token.setAuthority(nullAuthority);
+        vm.stopPrank();
+    }
+
+    function test_multisigAuthorityOwnerCanAdminister() public {
+        OwnedAuthority multisigAuthority = new OwnedAuthority(MULTISIG);
+        ModularTokenCore multisigToken = new ModularTokenCore(multisigAuthority, MULTISIG, "GoatCoin", "GOAT");
+        vm.prank(MULTISIG);
+        multisigToken.addMargin(underlying, 3);
+        assertEq(multisigToken.margin(underlying), 3);
+    }
+
+    function test_authorityRotationTransfersPower() public {
+        OwnedAuthority next = new OwnedAuthority(ALICE);
+        token.setAuthority(next);
+
+        vm.expectRevert();
+        token.addMargin(underlying, 3);
+        vm.prank(ALICE);
+        token.addMargin(underlying, 3);
+        assertEq(token.margin(underlying), 3);
+    }
+
+    function test_setAuthorityRejectsZeroAndEoa() public {
+        vm.expectRevert();
+        token.setAuthority(IAuthorityModule(address(0)));
+        vm.expectRevert();
+        token.setAuthority(IAuthorityModule(ALICE));
+    }
+
+    function test_finalizeFreezesModuleRegistration() public {
+        token.registerPositionModule(underlying, position);
+        token.finalizeModuleSet();
+        assertTrue(token.moduleSetFinalized());
+
+        MockPositionModule otherPosition = new MockPositionModule(underlying);
+        vm.expectRevert();
+        token.registerPositionModule(underlying, otherPosition);
+        MintBurnModule otherModule = new MintBurnModule();
+        vm.expectRevert();
+        token.registerModule(address(otherModule), ModuleCapabilities.MINT_BURN);
+        vm.expectRevert();
+        token.finalizeModuleSet();
+    }
+
+    function test_finalizeRejectsUnhealthyPositionModule() public {
+        token.registerPositionModule(underlying, position);
+        underlying.mint(address(position), 1 ether);
+        position.setLoss(1 ether);
+        position.withdraw(0.5 ether, address(this)); // balance falls below the recorded loss
+        vm.expectRevert();
+        token.finalizeModuleSet();
+    }
+
+    function test_marginStaysTunableAfterFinalize() public {
+        token.finalizeModuleSet();
+        token.addMargin(underlying, 3);
+        token.subMargin(underlying, 1);
+        assertEq(token.margin(underlying), 2);
+    }
+
+    function test_renunciationIsIrreversibleAndModulesKeepWorking() public {
+        token.registerPositionModule(underlying, position);
+        token.addMargin(underlying, 3);
+        underlying.mint(address(token), 10 ether);
+        underlying.mint(ALICE, 10 ether);
+        token.finalizeModuleSet();
+
+        token.setAuthority(nullAuthority);
+
+        // Authority-gated functions are dead, including further rotation.
+        vm.expectRevert();
+        token.addMargin(underlying, 1);
+        vm.expectRevert();
+        token.setAuthority(authority);
+        vm.expectRevert();
+        token.setFeeRecipient(ALICE);
+
+        // User flows are untouched.
+        vm.startPrank(ALICE);
+        underlying.approve(address(token), 1 ether);
+        uint256 minted = token.deposit(underlying, 1 ether, ALICE, ALICE);
+        assertGt(minted, 0);
+        uint256 received = token.withdraw(underlying, minted / 2, ALICE);
+        assertGt(received, 0);
+        vm.stopPrank();
+
+        // The position module can still allocate its own asset.
+        vm.prank(address(position));
+        token.allocate(underlying, 1 ether);
+        assertEq(underlying.balanceOf(address(position)), 1 ether);
+    }
+
+    function testFuzz_arbitraryCallersRejectedInBothModes(address caller) public {
+        vm.assume(caller != address(this));
+        token.registerPositionModule(underlying, position);
+        token.addMargin(underlying, 3);
+
+        vm.startPrank(caller);
+        vm.expectRevert();
+        token.addMargin(underlying, 1);
+        vm.expectRevert();
+        token.setAuthority(nullAuthority);
+        vm.stopPrank();
+
+        token.finalizeModuleSet();
+        token.setAuthority(nullAuthority);
+
+        vm.startPrank(caller);
+        vm.expectRevert();
+        token.subMargin(underlying, 1);
+        vm.expectRevert();
+        token.setFeeRecipient(caller);
+        vm.stopPrank();
+    }
+
+    function test_fullHandoffFromUnrelatedAccounts() public {
+        // Bootstrap: authority configures margins, positions, and the bridge module.
+        MintBurnModule bridge = new MintBurnModule();
+        token.registerPositionModule(underlying, position);
+        token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
+        token.addMargin(underlying, 3);
+        underlying.mint(address(token), 10 ether);
+        underlying.mint(ALICE, 10 ether);
+
+        // Handoff: finalize the set, then renounce to the null authority.
+        token.finalizeModuleSet();
+        token.setAuthority(nullAuthority);
+        assertEq(address(token.authority()), address(nullAuthority));
+
+        // Unrelated accounts run the permissionless mode.
+        vm.startPrank(ALICE);
+        underlying.approve(address(token), 1 ether);
+        uint256 minted = token.deposit(underlying, 1 ether, ALICE, ALICE);
+        token.withdraw(underlying, minted / 2, ALICE);
+        vm.stopPrank();
+
+        vm.prank(address(bridge));
+        token.moduleMint(ALICE, 1 ether);
+        vm.prank(address(position));
+        token.allocate(underlying, 1 ether);
+    }
+}

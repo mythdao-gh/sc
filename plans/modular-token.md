@@ -32,10 +32,10 @@
 
 ### R-2 Permissionless module-managed mode
 
-- **Approach**: Use a one-way bootstrap handoff. The native owner installs and configures the complete module set, finalizes the set, and then renounces ownership. After finalization, public module operations enforce their own limits and the core exposes no owner backdoor.
-- **Touches**: ownership, module registry, capability state, deployment setup, dashboard status.
+- **Approach**: Authorization is itself a module seam. The core delegates every administrative check to an `IAuthorityModule`: an owned adapter whose owner may be an EOA or multisig, a governance adapter, or a null adapter that authorizes nothing. Bootstrap configures modules, finalization freezes the set after health checks, and renunciation points the core at the null adapter.
+- **Touches**: authority seam, module registry, capability state, deployment setup, dashboard status.
 - **Test seam**: an integration test that finalizes the handoff and calls the module paths from unrelated accounts.
-- **Acceptance**: [ ] handoff rejects missing required capabilities  [ ] owner becomes the zero address  [ ] configured modules still operate  [ ] owner-only paths cannot operate  [ ] the handoff cannot be reversed
+- **Acceptance**: [ ] handoff rejects unhealthy modules  [ ] authority becomes the null module  [ ] configured modules still operate  [ ] authority-gated paths cannot operate  [ ] the handoff cannot be reversed  [ ] multisig and governance plug in without core changes
 - **Hard part**: preventing a premature renunciation from permanently freezing deposits, withdrawals, reserves, or safety controls.
 
 ### R-3 Passive position accounting
@@ -124,13 +124,14 @@
 
 **Tasks**
 
+- Add the authority-module seam with owned and null adapters
 - Add bootstrap, configured, and finalized module states
-- Validate capabilities before allowing finalization
-- Route margin, position, and module administration through capabilities
-- Add the one-way owner renunciation and handoff event
+- Health-check position modules before allowing finalization
+- Route margin, position, and module administration through the authority
+- Add the one-way renunciation to the null authority and handoff events
 - Test arbitrary callers against every permissionless operation
 
-**Proof**: An integration test observes owner zero, successful module operations, rejected owner paths, and an irreversible handoff.
+**Proof**: An integration test observes the null authority, successful module operations, rejected authority paths, and an irreversible handoff.
 
 **Not here**: adding new modules after finalization or changing strategy valuation semantics.
 
@@ -176,3 +177,4 @@
 - 2026-10-15 — v1 — Created from the modularity, permissionless ownership, EIP-4626, passive position, and bridge extraction request.
 - 2026-10-15 — v1.1 — Phase 1 landed: capability seam, managed-balance accounting, fake position adapter, and invariants (`eae6de4`).
 - 2026-10-15 — v1.2 — Phase 2 landed: EIP-4626 adapter with delta-verified synchronous withdrawals, mock vault coverage for fees, limits, yield, loss, and asynchronous failure.
+- 2026-10-15 — v1.3 — Phase 3 landed with an approved design change: ownership became the `IAuthorityModule` seam (owned, governance, or null adapters) instead of `Ownable` renunciation.
