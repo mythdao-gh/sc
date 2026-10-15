@@ -14,6 +14,9 @@ interface ICreateX {
 contract CreateXForkTest is Test {
     address internal constant CREATEX = 0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed;
     bytes32 internal constant SALT = keccak256("goatcoin");
+    // The deployer address used by deploy.sh, estimate-gas.sh, and the unit suite's
+    // address-prediction anchor (tests/unit/deploy-address.test.mjs).
+    address internal constant DEPLOYER = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
 
     function setUp() public {
         vm.createSelectFork("mainnet");
@@ -28,8 +31,7 @@ contract CreateXForkTest is Test {
     }
 
     function test_fork_create2AddressMatchesDeployCreate2() public {
-        bytes memory initCode =
-            abi.encodePacked(type(Token).creationCode, abi.encode(address(this), "GoatCoin", "GOAT"));
+        bytes memory initCode = abi.encodePacked(type(Token).creationCode, abi.encode(DEPLOYER, "GoatCoin", "GOAT"));
         address predicted = create2Address(SALT, initCode);
         vm.assume(predicted.code.length == 0);
 
