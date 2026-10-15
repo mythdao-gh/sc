@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity ^0.8.26;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
+import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
+import {MockUnderlying} from "../mocks/MockUnderlying.sol";
+
+contract ModularTokenInvariantHandler is Test {
+    uint256 internal constant ACTOR_COUNT = 3;
+    uint256 internal constant MIN_DEPOSIT = 1_000_000;
+
+    ModularTokenCore public immutable token;
+    MockUnderlying public immutable underlying;
+    MockPositionModule public immutable position;
+    address[ACTOR_COUNT] public actors;
+    uint256 public calls;
+
+    constructor(ModularTokenCore token_, MockUnderlying underlying_, MockPositionModule position_) {
+        token = token_;
+        underlying = underlying_;
+        position = position_;
+        actors[0] = address(0xA11CE);
+        actors[1] = address(0xB0B);
+        actors[2] = address(0xCA01);
+    }
+
+    function actor(uint256 seed) internal view returns (address) {
+        return actors[seed % ACTOR_COUNT];
+    }
+
+    function actTransfer(uint256 fromSeed, uint256 toSeed, uint256 rawAmount) external {
+        address from = actor(fromSeed);
+        address to = actor(toSeed);
+        uint256 balance = token.balanceOf(from);
+        if (balance == 0) return;
+        uint256 amount = bound(rawAmount, 0, balance);
+        vm.prank(from);
+        token.transfer(to, amount);
+        ++calls;
+    }
+
+    function actDeposit(uint256 sourceSeed, uint256 targetSeed, uint256 rawAmount) external {
+        address source = actor(sourceSeed);
+        address target = actor(targetSeed);
+        uint256 maximum = underlying.balanceOf(source);
+        if (maximum < MIN_DEPOSIT) return;
+        uint256 amount = bound(rawAmount, MIN_DEPOSIT, maximum);
+        vm.prank(source);
+        underlying.approve(address(token), amount);
+        vm.prank(source);
+        try token.deposit(underlying, amount, target, source) returns (uint256) {
+            ++calls;
+        } catch {}
+    }
+
+    function actWithdraw(uint256 actorSeed, uint256 targetSeed, uint256 rawAmount) external {
+        address source = actor(actorSeed);
+        address target = actor(targetSeed);
+        uint256 balance = token.balanceOf(source);
+        if (balance == 0) return;
+        uint256 amount = bound(rawAmount, 1, balance);
+        vm.prank(source);
+        try token.withdraw(underlying, amount, target) returns (uint256) {
+            ++calls;
+        } catch {}
+    }
+
+    function actAllocate(uint256 rawAmount) external {
+        uint256 idle = underlying.balanceOf(address(token));
+        if (idle == 0) return;
+        uint256 amount = bound(rawAmount, 1, idle);
+        vm.prank(address(position));
+        try token.allocate(underlying, amount) returns (uint256) {
+            ++calls;
+        } catch {}
+    }
+
+    function actSetYield(uint256 rawAmount) external {
+        uint256 amount = bound(rawAmount, 0, 100 ether);
+        if (amount < position.lossAmount()) return;
+        position.setYield(amount);
+        ++calls;
+    }
+
+    function actSetLoss(uint256 rawAmount) external {
+        uint256 amount = bound(rawAmount, 0, 50 ether);
+        try position.setLoss(amount) {
+            ++calls;
+        } catch {}
+    }
+}
+
+contract ModularTokenCoreInvariantTest is Test {
+    ModularTokenCore internal token;
+    MockUnderlying internal underlying;
+    MockPositionModule internal position;
+    ModularTokenInvariantHandler internal handler;
+
+    function setUp() public {
+        token = new ModularTokenCore(address(this), "GoatCoin", "GOAT");
+        underlying = new MockUnderlying();
+        position = new MockPositionModule(underlying);
+        token.registerPositionModule(underlying, position);
+        token.addMargin(underlying, 3);
+        underlying.mint(address(token), 1_000 ether);
+        underlying.mint(address(0xA11CE), 1_000 ether);
+        underlying.mint(address(0xB0B), 1_000 ether);
+        underlying.mint(address(0xCA01), 1_000 ether);
+
+        handler = new ModularTokenInvariantHandler(token, underlying, position);
+        targetContract(address(handler));
+        bytes4[] memory selectors = new bytes4[](6);
+        selectors[0] = ModularTokenInvariantHandler.actTransfer.selector;
+        selectors[1] = ModularTokenInvariantHandler.actDeposit.selector;
+        selectors[2] = ModularTokenInvariantHandler.actWithdraw.selector;
+        selectors[3] = ModularTokenInvariantHandler.actAllocate.selector;
+        selectors[4] = ModularTokenInvariantHandler.actSetYield.selector;
+        selectors[5] = ModularTokenInvariantHandler.actSetLoss.selector;
+        targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
+    }
+
+    function invariant_totalSupplyEqualsTrackedBalances() public view {
+        uint256 tracked = token.balanceOf(address(this)) + token.balanceOf(address(0xA11CE))
+            + token.balanceOf(address(0xB0B)) + token.balanceOf(address(0xCA01));
+        assertEq(tracked, token.totalSupply());
+    }
+
+    function invariant_managedAssetsAreCountedOnce() public view {
+        assertEq(token.managedAssets(underlying), underlying.balanceOf(address(token)) + position.totalAssets());
+    }
+}
