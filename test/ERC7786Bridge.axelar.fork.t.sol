@@ -63,18 +63,20 @@ contract ERC7786BridgeAxelarForkTest is Test {
             if (entry.topics[0] != ContractCall.selector) continue;
             found = true;
 
-            // The Axelar call sender is the bridge module (was the monolith token).
-            assertEq(entry.topics[1], bytes32(uint256(uint160(address(bridge)))));
+            // The Axelar-visible sender is the adapter, exactly as in the monolith flow;
+            // the bridge module appears as the ERC-7786 counterpart inside the payload.
+            assertEq(entry.topics[1], bytes32(uint256(uint160(address(adapter)))));
             (string memory destinationChain, string memory destinationContractAddress, bytes memory payload) =
                 abi.decode(entry.data, (string, string, bytes));
             assertEq(destinationChain, "optimism");
             assertEq(destinationContractAddress, Strings.toChecksumHexString(REMOTE_ADAPTER));
 
-            // The ERC-7786 message goes to the counterpart bridge module; the end
-            // recipient travels inside the BridgeFungible payload, exactly as before.
+            // The ERC-7786 message goes from the local bridge module to its remote
+            // counterpart (was the monolith token); the end recipient travels inside
+            // the BridgeFungible payload, exactly as before.
             (bytes memory sender, bytes memory recipient, bytes memory inner) =
                 abi.decode(payload, (bytes, bytes, bytes));
-            assertEq(sender, InteroperableAddress.formatEvmV1(1, address(this)));
+            assertEq(sender, InteroperableAddress.formatEvmV1(1, address(bridge)));
             assertEq(recipient, InteroperableAddress.formatEvmV1(10, address(bridge)));
             (, bytes memory innerTo, uint256 innerAmount) = abi.decode(inner, (bytes, bytes, uint256));
             assertEq(innerTo, abi.encodePacked(RECIPIENT));
