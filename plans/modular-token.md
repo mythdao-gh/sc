@@ -174,3 +174,5 @@
 ## Changelog
 
 - 2026-10-15 — v1 — Created from the modularity, permissionless ownership, EIP-4626, passive position, and bridge extraction request.
+- 2026-10-15 — v1.1 — Phase 1 landed: capability seam, managed-balance accounting, fake position adapter, and invariants (`eae6de4`).
+- 2026-10-15 — v1.2 — Phase 2 landed: EIP-4626 adapter with delta-verified synchronous withdrawals, mock vault coverage for fees, limits, yield, loss, and asynchronous failure.

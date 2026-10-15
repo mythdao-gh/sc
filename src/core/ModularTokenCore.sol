@@ -69,7 +69,7 @@ contract ModularTokenCore is ERC20, Ownable, ReentrancyGuard {
 
     function registerPositionModule(IERC20 asset, IPositionModule module) external onlyOwner {
         if (address(module) == address(0)) revert InvalidAddress();
-        if (module.asset() != asset) {
+        if (address(module.asset()) != address(asset)) {
             revert PositionModuleAssetMismatch(module, address(asset), address(module.asset()));
         }
         if (moduleCapabilities[address(module)] == 0) {

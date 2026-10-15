@@ -30,6 +30,12 @@ The test suite covers the contract at several levels:
 
   Current score: 97.6% (120/123 mutants killed); the three surviving mutants are provably equivalent to the original code (`> 0` vs `!= 0` on unsigned integers, and a `>=` vs `>` comparison whose branches converge).
 
+### Modular architecture (in progress)
+
+A modular topology is being built alongside the monolith per [`plans/modular-token.md`](plans/modular-token.md). The minimal core ([`src/core/ModularTokenCore.sol`](src/core/ModularTokenCore.sol)) keeps ERC-20 accounting, reserve valuation, and capability-scoped module calls; passive reserves live behind the synchronous [`IPositionModule`](src/interfaces/IPositionModule.sol) seam.
+
+The first position adapter is [`ERC4626PositionModule`](src/modules/ERC4626PositionModule.sol). It supports synchronous EIP-4626 vaults only: `preview`/`max` methods plan calls, but success is decided by measured balance and share deltas, so a vault whose withdrawal output is short or delayed reverts the whole core withdrawal atomically. Request-based (asynchronous) vaults are unsupported by design.
+
 ## Deployment
 
 [`script/Deploy.s.sol`](script/Deploy.s.sol) deploys the token and an ERC-7786 `AxelarGatewayAdapter` (OpenZeppelin community contracts) deterministically via CreateX, then links the token's counterparts on Ethereum, Optimism, Arbitrum, and Base. [`deploy.sh`](deploy.sh) runs it on all four chains; by default, when the deployer is short on native gas it opens a pre-filled Relay exact-output swap in your browser and waits for the funds to land.
