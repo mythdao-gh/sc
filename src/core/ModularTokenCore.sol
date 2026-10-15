@@ -6,13 +6,14 @@ import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol";
 import {IAuthorityModule} from "../interfaces/IAuthorityModule.sol";
+import {IBridgeCore} from "../interfaces/IBridgeCore.sol";
 import {IModule, ModuleCapabilities} from "../interfaces/IModule.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
 
 /// @notice Minimal modular token core. Administrative authorization is delegated to a
 ///         pluggable authority module (EOA/multisig, governance, or a null module for
 ///         permissionless mode); operational powers live in capability-scoped modules.
-contract ModularTokenCore is ERC20, ReentrancyGuard {
+contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     using SafeERC20 for IERC20;
 
     event ModuleRegistered(address indexed module, uint256 capabilities);
@@ -56,7 +57,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard {
     mapping(IERC20 asset => uint256 bits) public margin;
     mapping(IERC20 asset => IPositionModule module) public positionModule;
     IPositionModule[] public positionModules;
-    uint256 public moduleMinted;
+    uint256 public moduleMintOutstanding;
 
     constructor(IAuthorityModule authority_, address initialHolder, string memory name, string memory symbol)
         ERC20(name, symbol)
@@ -274,23 +275,34 @@ contract ModularTokenCore is ERC20, ReentrancyGuard {
         }
     }
 
-    function moduleMint(address target, uint256 amount) external {
+    function moduleMint(address target, uint256 amount) external override {
         _requireModule(msg.sender, ModuleCapabilities.MINT_BURN);
-        if (moduleMinted + amount > MODULE_MINT_CAP) {
-            revert ModuleCapabilityMismatch(msg.sender, MODULE_MINT_CAP, moduleMinted + amount);
+        uint256 outstanding = moduleMintOutstanding + amount;
+        if (outstanding > MODULE_MINT_CAP) {
+            revert ModuleCapabilityMismatch(msg.sender, MODULE_MINT_CAP, outstanding);
         }
-        moduleMinted += amount;
+        moduleMintOutstanding = outstanding;
         _mint(target, amount);
     }
 
-    function moduleBurn(address from, uint256 amount) external {
+    function moduleBurn(address from, uint256 amount) external override {
         _requireModule(msg.sender, ModuleCapabilities.MINT_BURN);
         _burn(from, amount);
+        _releaseModuleMintCapacity(amount);
     }
 
-    function moduleBurnFrom(address from, uint256 amount) external {
+    function moduleBurnFrom(address from, uint256 amount) external override {
         _requireModule(msg.sender, ModuleCapabilities.MINT_BURN);
         _spendAllowance(from, msg.sender, amount);
         _burn(from, amount);
+        _releaseModuleMintCapacity(amount);
+    }
+
+    /// @dev The cap tracks net outstanding module mints, so a burn/mint bridge can relay
+    ///      unlimited cumulative volume while its live liability stays bounded. Burns of
+    ///      originally-issued supply floor the counter at zero.
+    function _releaseModuleMintCapacity(uint256 amount) internal {
+        uint256 outstanding = moduleMintOutstanding;
+        moduleMintOutstanding = outstanding > amount ? outstanding - amount : 0;
     }
 }

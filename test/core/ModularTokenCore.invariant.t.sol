@@ -3,25 +3,41 @@ pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
 import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
+import {ERC7786BridgeModule} from "../../src/modules/ERC7786BridgeModule.sol";
+import {ModuleCapabilities} from "../../src/interfaces/IModule.sol";
+import {MockGateway} from "../mocks/MockGateway.sol";
 import {MockUnderlying} from "../mocks/MockUnderlying.sol";
 
 contract ModularTokenInvariantHandler is Test {
     uint256 internal constant ACTOR_COUNT = 3;
     uint256 internal constant MIN_DEPOSIT = 1_000_000;
 
+    uint256 public constant REMOTE_CHAIN_ID = 2;
+
     ModularTokenCore public immutable token;
     MockUnderlying public immutable underlying;
     MockPositionModule public immutable position;
+    ERC7786BridgeModule public immutable bridge;
+    MockGateway public immutable gateway;
     address[ACTOR_COUNT] public actors;
     uint256 public calls;
 
-    constructor(ModularTokenCore token_, MockUnderlying underlying_, MockPositionModule position_) {
+    constructor(
+        ModularTokenCore token_,
+        MockUnderlying underlying_,
+        MockPositionModule position_,
+        ERC7786BridgeModule bridge_,
+        MockGateway gateway_
+    ) {
         token = token_;
         underlying = underlying_;
         position = position_;
+        bridge = bridge_;
+        gateway = gateway_;
         actors[0] = address(0xA11CE);
         actors[1] = address(0xB0B);
         actors[2] = address(0xCA01);
@@ -91,6 +107,33 @@ contract ModularTokenInvariantHandler is Test {
             ++calls;
         } catch {}
     }
+
+    function actBridgeSend(uint256 fromSeed, uint256 toSeed, uint256 rawAmount) external {
+        address from = actor(fromSeed);
+        address to = actor(toSeed);
+        uint256 balance = token.balanceOf(from);
+        if (balance == 0) return;
+        uint256 amount = bound(rawAmount, 1, balance);
+        vm.prank(from);
+        try bridge.crosschainTransfer(InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, to), amount) returns (bytes32) {
+            ++calls;
+        } catch {}
+    }
+
+    function actBridgeReceive(uint256 fromSeed, uint256 toSeed, uint256 rawAmount) external {
+        address from = actor(fromSeed);
+        address to = actor(toSeed);
+        uint256 amount = bound(rawAmount, 1, 10 ether);
+        bytes32 receiveId = keccak256(abi.encode("bridge", calls, fromSeed, amount));
+        bytes memory sender = InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, address(bridge));
+        bytes memory payload =
+            abi.encode(InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, from), abi.encodePacked(to), amount);
+
+        vm.prank(address(gateway));
+        try bridge.receiveMessage(receiveId, sender, payload) returns (bytes4) {
+            ++calls;
+        } catch {}
+    }
 }
 
 contract ModularTokenCoreInvariantTest is Test {
@@ -98,6 +141,8 @@ contract ModularTokenCoreInvariantTest is Test {
     OwnedAuthority internal authority;
     MockUnderlying internal underlying;
     MockPositionModule internal position;
+    ERC7786BridgeModule internal bridge;
+    MockGateway internal gateway;
     ModularTokenInvariantHandler internal handler;
 
     function setUp() public {
@@ -112,15 +157,22 @@ contract ModularTokenCoreInvariantTest is Test {
         underlying.mint(address(0xB0B), 1_000 ether);
         underlying.mint(address(0xCA01), 1_000 ether);
 
-        handler = new ModularTokenInvariantHandler(token, underlying, position);
+        bridge = new ERC7786BridgeModule(token);
+        gateway = new MockGateway();
+        token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
+        bridge.addChain(address(gateway), 2);
+
+        handler = new ModularTokenInvariantHandler(token, underlying, position, bridge, gateway);
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](6);
+        bytes4[] memory selectors = new bytes4[](8);
         selectors[0] = ModularTokenInvariantHandler.actTransfer.selector;
         selectors[1] = ModularTokenInvariantHandler.actDeposit.selector;
         selectors[2] = ModularTokenInvariantHandler.actWithdraw.selector;
         selectors[3] = ModularTokenInvariantHandler.actAllocate.selector;
         selectors[4] = ModularTokenInvariantHandler.actSetYield.selector;
         selectors[5] = ModularTokenInvariantHandler.actSetLoss.selector;
+        selectors[6] = ModularTokenInvariantHandler.actBridgeSend.selector;
+        selectors[7] = ModularTokenInvariantHandler.actBridgeReceive.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
 

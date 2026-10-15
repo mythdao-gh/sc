@@ -178,3 +178,4 @@
 - 2026-10-15 — v1.1 — Phase 1 landed: capability seam, managed-balance accounting, fake position adapter, and invariants (`eae6de4`).
 - 2026-10-15 — v1.2 — Phase 2 landed: EIP-4626 adapter with delta-verified synchronous withdrawals, mock vault coverage for fees, limits, yield, loss, and asynchronous failure.
 - 2026-10-15 — v1.3 — Phase 3 landed with an approved design change: ownership became the `IAuthorityModule` seam (owned, governance, or null adapters) instead of `Ownable` renunciation.
+- 2026-10-15 — v1.4 — Phase 4 landed: ERC-7786 bridge module with local replay guard, authority-gated links, and net-outstanding mint cap; the fork-parity test is written but could not execute while fork RPC access was blocked.
