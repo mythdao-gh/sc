@@ -97,14 +97,14 @@ contract ModularTokenInvariantHandler is Test {
 
     function actSetYield(uint256 rawAmount) external {
         uint256 amount = bound(rawAmount, 0, 100 ether);
-        if (amount < position.lossAmount()) return;
-        position.setYield(amount);
+        if (amount < position.lossAmount(address(token))) return;
+        position.setYield(address(token), amount);
         ++calls;
     }
 
     function actSetLoss(uint256 rawAmount) external {
         uint256 amount = bound(rawAmount, 0, 50 ether);
-        try position.setLoss(amount) {
+        try position.setLoss(address(token), amount) {
             ++calls;
         } catch {}
     }
@@ -189,7 +189,10 @@ contract ModularTokenCoreInvariantTest is Test {
     }
 
     function invariant_managedAssetsAreCountedOnce() public view {
-        assertEq(token.managedAssets(underlying), underlying.balanceOf(address(token)) + position.totalAssets());
+        assertEq(
+            token.managedAssets(underlying),
+            underlying.balanceOf(address(token)) + position.totalAssets(address(token), underlying)
+        );
     }
 
     function invariant_authorityIsStable() public view {

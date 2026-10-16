@@ -63,21 +63,14 @@ contract ModularTokenCoreTest is Test {
         token.moduleMint(ALICE, cap - 1 ether + 1);
     }
 
-    function test_registerPositionModuleRejectsAssetMismatch() public {
-        MockUnderlying other = new MockUnderlying();
-        MockPositionModule wrong = new MockPositionModule(other);
-        vm.expectRevert();
-        token.registerPositionModule(underlying, wrong);
-    }
-
     function test_managedAssetsIncludePosition() public {
         token.registerPositionModule(underlying, position);
         underlying.mint(address(token), 10 ether);
-        underlying.mint(address(position), 4 ether);
-        position.setYield(1 ether);
-        assertEq(token.managedAssets(underlying), 15 ether);
-        position.setLoss(2 ether);
-        assertEq(token.managedAssets(underlying), 13 ether);
+        token.allocate(underlying, 4 ether);
+        position.setYield(address(token), 1 ether);
+        assertEq(token.managedAssets(underlying), 11 ether);
+        position.setLoss(address(token), 2 ether);
+        assertEq(token.managedAssets(underlying), 9 ether);
     }
 
     function test_allocateMovesIdleAssetsIntoPosition() public {
@@ -92,8 +85,8 @@ contract ModularTokenCoreTest is Test {
     function test_depositUsesManagedAssetsBeforeTransfer() public {
         token.registerPositionModule(underlying, position);
         token.addMargin(underlying, 3);
-        underlying.mint(address(token), 10 ether);
-        underlying.mint(address(position), 10 ether);
+        underlying.mint(address(token), 20 ether);
+        token.allocate(underlying, 10 ether);
         underlying.mint(address(this), 1 ether);
         underlying.approve(address(token), 1 ether);
 

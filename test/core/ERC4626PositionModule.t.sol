@@ -2,10 +2,11 @@
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {IERC4626} from "openzeppelin-contracts/contracts/interfaces/IERC4626.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
-import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {ERC4626PositionModule} from "../../src/modules/ERC4626PositionModule.sol";
+import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {MockERC4626Vault} from "../mocks/MockERC4626Vault.sol";
 import {MockUnderlying} from "../mocks/MockUnderlying.sol";
 
@@ -21,22 +22,33 @@ contract ERC4626PositionModuleTest is Test {
         token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         vault = new MockERC4626Vault(underlying);
-        position = new ERC4626PositionModule(IERC4626(address(vault)));
+        position = new ERC4626PositionModule();
         token.registerPositionModule(underlying, position);
+        position.setVault(address(token), underlying, vault);
         token.addMargin(underlying, 3);
     }
 
-    function test_constructorRejectsZeroVault() public {
+    function test_setVaultRequiresCoreAuthority() public {
+        vm.prank(ALICE);
         vm.expectRevert();
-        new ERC4626PositionModule(IERC4626(address(0)));
+        position.setVault(address(token), underlying, vault);
     }
 
-    function test_registerRejectsAssetMismatch() public {
+    function test_setVaultRejectsRebind() public {
+        vm.expectRevert();
+        position.setVault(address(token), underlying, vault);
+    }
+
+    function test_setVaultRejectsAssetMismatch() public {
         MockUnderlying other = new MockUnderlying();
         MockERC4626Vault otherVault = new MockERC4626Vault(other);
-        ERC4626PositionModule otherPosition = new ERC4626PositionModule(IERC4626(address(otherVault)));
         vm.expectRevert();
-        token.registerPositionModule(underlying, otherPosition);
+        position.setVault(address(token), underlying, otherVault);
+    }
+
+    function test_unboundPositionReadsZero() public {
+        MockUnderlying other = new MockUnderlying();
+        assertEq(position.totalAssets(address(token), other), 0);
     }
 
     function test_allocateDepositsIntoVault() public {
@@ -44,9 +56,30 @@ contract ERC4626PositionModuleTest is Test {
         token.allocate(underlying, 4 ether);
 
         assertEq(underlying.balanceOf(address(token)), 6 ether);
-        assertEq(vault.balanceOf(address(position)), 4 ether);
-        assertEq(position.totalAssets(), 4 ether);
+        assertEq(position.totalAssets(address(token), underlying), 4 ether);
         assertEq(token.managedAssets(underlying), 10 ether);
+    }
+
+    function test_oneModuleVaultsManyCores() public {
+        ModularTokenCore other = new ModularTokenCore(new OwnedAuthority(), ALICE, "Other", "OTHR");
+        vm.prank(ALICE);
+        other.registerPositionModule(underlying, position);
+        vm.prank(ALICE);
+        position.setVault(address(other), underlying, vault);
+
+        underlying.mint(address(token), 10 ether);
+        underlying.mint(address(other), 20 ether);
+        token.allocate(underlying, 4 ether);
+        vm.prank(ALICE);
+        other.allocate(underlying, 8 ether);
+
+        assertEq(position.totalAssets(address(token), underlying), 4 ether);
+        assertEq(position.totalAssets(address(other), underlying), 8 ether);
+        // Tenants cannot touch each other's value: the second core tracks 8 ether of
+        // shares, so withdrawing more reverts on its own accounting, not the pool's.
+        vm.prank(address(other));
+        vm.expectRevert();
+        position.withdraw(underlying, 8.5 ether, ALICE);
     }
 
     function test_depositAboveVaultCapReverts() public {
@@ -63,7 +96,7 @@ contract ERC4626PositionModuleTest is Test {
 
         // EIP-4626 inflation-protection offsets leave the redeemable value 1 wei short.
         uint256 positionAssets = 20 ether - 1;
-        assertEq(position.totalAssets(), positionAssets);
+        assertEq(position.totalAssets(address(token), underlying), positionAssets);
         assertEq(token.managedAssets(underlying), positionAssets);
 
         uint256 expected = (0.1 ether * positionAssets) / token.totalSupply();
@@ -116,7 +149,7 @@ contract ERC4626PositionModuleTest is Test {
         token.allocate(underlying, 10 ether);
         vault.lose(4 ether);
 
-        assertEq(position.totalAssets(), 6 ether);
+        assertEq(position.totalAssets(address(token), underlying), 6 ether);
         assertEq(token.managedAssets(underlying), 6 ether);
     }
 

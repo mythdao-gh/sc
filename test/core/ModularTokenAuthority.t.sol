@@ -138,9 +138,11 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_finalizeRejectsUnhealthyPositionModule() public {
         token.registerPositionModule(underlying, position);
-        underlying.mint(address(position), 1 ether);
-        position.setLoss(1 ether);
-        position.withdraw(0.5 ether, address(this)); // balance falls below the recorded loss
+        underlying.mint(address(token), 1 ether);
+        token.allocate(underlying, 1 ether);
+        position.setYield(address(token), 2 ether);
+        position.setLoss(address(token), 2 ether); // exactly cancels; still healthy
+        position.setYield(address(token), 0); // now the recorded loss exceeds the position
         vm.expectRevert();
         token.finalizeModuleSet();
     }

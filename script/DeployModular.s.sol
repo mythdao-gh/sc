@@ -243,16 +243,23 @@ contract DeployModularScript is Script {
             if (core.margin(IERC20(local.weth)) == 0) core.addMargin(IERC20(local.weth), 3);
             if (core.margin(IERC20(local.usdc)) == 0) core.addMargin(IERC20(local.usdc), 2);
 
-            // Optional EIP-4626 reserve positions: comma-separated vault addresses per asset.
+            // Optional EIP-4626 reserve positions. One shared module can vault many cores
+            // and many assets; POSITION_MODULE reuses an existing deployment.
             address wethVault = vm.envOr("WETH_VAULT", address(0));
             address usdcVault = vm.envOr("USDC_VAULT", address(0));
-            if (wethVault != address(0) && address(core.positionModule(IERC20(local.weth))) == address(0)) {
-                ERC4626PositionModule wethPosition = new ERC4626PositionModule(IERC4626(wethVault));
-                core.registerPositionModule(IERC20(local.weth), wethPosition);
-            }
-            if (usdcVault != address(0) && address(core.positionModule(IERC20(local.usdc))) == address(0)) {
-                ERC4626PositionModule usdcPosition = new ERC4626PositionModule(IERC4626(usdcVault));
-                core.registerPositionModule(IERC20(local.usdc), usdcPosition);
+            if (wethVault != address(0) || usdcVault != address(0)) {
+                address positionOverride = vm.envOr("POSITION_MODULE", address(0));
+                ERC4626PositionModule positions = positionOverride != address(0)
+                    ? ERC4626PositionModule(positionOverride)
+                    : new ERC4626PositionModule();
+                if (wethVault != address(0) && address(core.positionModule(IERC20(local.weth))) == address(0)) {
+                    core.registerPositionModule(IERC20(local.weth), positions);
+                    positions.setVault(address(core), IERC20(local.weth), IERC4626(wethVault));
+                }
+                if (usdcVault != address(0) && address(core.positionModule(IERC20(local.usdc))) == address(0)) {
+                    core.registerPositionModule(IERC20(local.usdc), positions);
+                    positions.setVault(address(core), IERC20(local.usdc), IERC4626(usdcVault));
+                }
             }
         }
 

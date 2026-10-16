@@ -55,8 +55,14 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
 
     mapping(address module => uint256 capabilities) public moduleCapabilities;
     mapping(IERC20 asset => uint256 bits) public margin;
+
+    struct PositionRegistration {
+        IERC20 asset;
+        IPositionModule module;
+    }
+
     mapping(IERC20 asset => IPositionModule module) public positionModule;
-    IPositionModule[] public positionModules;
+    PositionRegistration[] public positionModules;
     uint256 public moduleMintOutstanding;
 
     constructor(IAuthorityModule authority_, address initialHolder, string memory name, string memory symbol)
@@ -107,10 +113,10 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     function finalizeModuleSet() external onlyAuthority {
         if (moduleSetFinalized) revert ModuleSetAlreadyFinalized();
         for (uint256 i = 0; i < positionModules.length; ++i) {
-            IPositionModule module = positionModules[i];
-            try module.totalAssets() returns (uint256) {}
+            PositionRegistration storage registration = positionModules[i];
+            try registration.module.totalAssets(address(this), registration.asset) returns (uint256) {}
             catch {
-                revert PositionModuleUnhealthy(module.asset(), module);
+                revert PositionModuleUnhealthy(registration.asset, registration.module);
             }
         }
         moduleSetFinalized = true;
@@ -138,12 +144,11 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         if (capabilities & capability == 0) revert ModuleCapabilityMissing(module, capability);
     }
 
+    /// @dev Multi-tenant modules declare no per-asset binding; the core keeps the
+    ///      asset mapping and the module validates its own vault configuration.
     function registerPositionModule(IERC20 asset, IPositionModule module) external onlyAuthority {
         if (moduleSetFinalized) revert ModuleSetFrozen();
         if (address(module) == address(0)) revert InvalidAddress();
-        if (address(module.asset()) != address(asset)) {
-            revert PositionModuleAssetMismatch(module, address(asset), address(module.asset()));
-        }
         if (moduleCapabilities[address(module)] == 0) {
             _registerModule(address(module), ModuleCapabilities.POSITION_MANAGER);
         } else {
@@ -151,7 +156,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         }
         if (address(positionModule[asset]) != address(0)) revert PositionModuleExists(asset);
         positionModule[asset] = module;
-        positionModules.push(module);
+        positionModules.push(PositionRegistration({asset: asset, module: module}));
         emit PositionModuleRegistered(asset, module);
     }
 
@@ -171,7 +176,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         assets = asset.balanceOf(address(this));
         IPositionModule position = positionModule[asset];
         if (address(position) != address(0)) {
-            assets += position.totalAssets();
+            assets += position.totalAssets(address(this), asset);
             if (assets < asset.balanceOf(address(this))) revert ManagedAssetOverflow(asset);
         }
     }
@@ -186,11 +191,11 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         if (assets == 0) revert DepositAmountRequired();
         uint256 beforeBalance = asset.balanceOf(address(this));
         if (assets > beforeBalance) revert InsufficientManagedAssets(asset, assets, beforeBalance);
-        uint256 beforePosition = IPositionModule(positionAddress).totalAssets();
+        uint256 beforePosition = IPositionModule(positionAddress).totalAssets(address(this), asset);
         asset.safeTransfer(positionAddress, assets);
-        positionAmount = IPositionModule(positionAddress).deposit(assets);
+        positionAmount = IPositionModule(positionAddress).deposit(asset, assets);
         uint256 afterBalance = asset.balanceOf(address(this));
-        uint256 afterPosition = IPositionModule(positionAddress).totalAssets();
+        uint256 afterPosition = IPositionModule(positionAddress).totalAssets(address(this), asset);
         if (beforeBalance - afterBalance != assets) {
             revert UnexpectedBalanceDelta(asset, assets, beforeBalance - afterBalance);
         }
@@ -245,7 +250,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
             }
             uint256 shortfall = expected - idleBefore;
             uint256 beforeBalance = asset.balanceOf(address(this));
-            position.withdraw(shortfall, address(this));
+            position.withdraw(asset, shortfall, address(this));
             uint256 received = asset.balanceOf(address(this)) - beforeBalance;
             if (received != shortfall) revert UnexpectedBalanceDelta(asset, shortfall, received);
         }

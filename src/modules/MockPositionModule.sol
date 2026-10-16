@@ -6,6 +6,8 @@ import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/Safe
 import {ModuleCapabilities} from "../interfaces/IModule.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
 
+/// @notice Multi-tenant mock position: one underlying asset, independent per-core
+///         balances, and per-core yield/loss controls for tests.
 contract MockPositionModule is IPositionModule {
     using SafeERC20 for IERC20;
 
@@ -16,9 +18,10 @@ contract MockPositionModule is IPositionModule {
     error LossExceedsPosition(uint256 loss, uint256 position);
 
     IERC20 public immutable asset;
-    uint256 public yieldAmount;
-    uint256 public lossAmount;
     uint256 public maxWithdraw = type(uint256).max;
+    mapping(address core => uint256) public positionBalance;
+    mapping(address core => uint256) public yieldAmount;
+    mapping(address core => uint256) public lossAmount;
 
     constructor(IERC20 asset_) {
         if (address(asset_) == address(0)) revert InvalidAddress();
@@ -29,36 +32,41 @@ contract MockPositionModule is IPositionModule {
         return ModuleCapabilities.POSITION_MANAGER;
     }
 
-    function totalAssets() external view returns (uint256) {
-        uint256 position = asset.balanceOf(address(this));
-        uint256 total = position + yieldAmount;
+    function totalAssets(address core, IERC20 asset_) external view returns (uint256) {
+        if (asset_ != asset) revert InvalidAsset(asset, asset_);
+        uint256 position = positionBalance[core];
+        uint256 total = position + yieldAmount[core];
         if (total < position) revert UnexpectedBalanceDelta(position, total);
-        if (lossAmount > total) revert LossExceedsPosition(lossAmount, total);
-        return total - lossAmount;
+        if (lossAmount[core] > total) revert LossExceedsPosition(lossAmount[core], total);
+        return total - lossAmount[core];
     }
 
-    function setYield(uint256 amount) external {
-        yieldAmount = amount;
+    function setYield(address core, uint256 amount) external {
+        yieldAmount[core] = amount;
     }
 
-    function setLoss(uint256 amount) external {
-        uint256 total = this.totalAssets();
+    function setLoss(address core, uint256 amount) external {
+        uint256 total = this.totalAssets(core, asset);
         if (amount > total) revert LossExceedsPosition(amount, total);
-        lossAmount = amount;
+        lossAmount[core] = amount;
     }
 
     function setMaxWithdraw(uint256 amount) external {
         maxWithdraw = amount;
     }
 
-    function deposit(uint256 assets) external returns (uint256 positionAmount) {
-        positionAmount = assets;
+    function deposit(IERC20 asset_, uint256 assets) external returns (uint256 positionAmount) {
+        if (asset_ != asset) revert InvalidAsset(asset, asset_);
+        positionBalance[msg.sender] += assets;
+        return assets;
     }
 
-    function withdraw(uint256 assets, address receiver) external returns (uint256 positionAmount) {
+    function withdraw(IERC20 asset_, uint256 assets, address receiver) external returns (uint256 positionAmount) {
+        if (asset_ != asset) revert InvalidAsset(asset, asset_);
         if (assets > maxWithdraw) revert InsufficientPositionAssets(assets, maxWithdraw);
-        uint256 beforeBalance = asset.balanceOf(address(this));
-        if (assets > beforeBalance) revert InsufficientPositionAssets(assets, beforeBalance);
+        uint256 balance = positionBalance[msg.sender];
+        if (assets > balance) revert InsufficientPositionAssets(assets, balance);
+        positionBalance[msg.sender] = balance - assets;
         uint256 receiverBefore = asset.balanceOf(receiver);
         asset.safeTransfer(receiver, assets);
         uint256 receiverAfter = asset.balanceOf(receiver);
