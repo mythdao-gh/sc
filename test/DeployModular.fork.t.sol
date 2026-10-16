@@ -29,7 +29,9 @@ contract DeployModularForkTest is Test, DeployModularScript {
     function test_fork_modularTopologyAddressesAreDeterministic() public {
         address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode());
         assertPredictedDeployment(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
-        address core = assertPredictedDeployment(CORE_SALT, coreInitCode(authority, DEPLOYER, "Token", "TKN"));
+        address core = assertPredictedDeployment(
+            CORE_SALT, coreInitCode(authority, abi.encode(DEPLOYER), DEPLOYER, "Token", "TKN", currentChain().weth)
+        );
         assertPredictedDeployment(BRIDGE_SALT, bridgeInitCode(DEPLOYER));
         assertPredictedDeployment(ADAPTER_SALT, adapterInitCode(currentChain().axelarGateway, DEPLOYER));
 
@@ -66,7 +68,10 @@ contract DeployModularForkTest is Test, DeployModularScript {
         run();
 
         // Only the second core was deployed; every module address is the shared one.
-        address coreB = create2Address(CORE_SALT, coreInitCode(canonicalAuthority, second, "CopyCoin", "COPY"));
+        address coreB = create2Address(
+            CORE_SALT,
+            coreInitCode(canonicalAuthority, abi.encode(second), second, "CopyCoin", "COPY", currentChain().weth)
+        );
         assertGt(coreB.code.length, 0, "second core not deployed");
         address authorityB = create2Address(AUTHORITY_SALT, authorityInitCode());
         assertEq(authorityB, canonicalAuthority, "authority must be shared, not redeployed");

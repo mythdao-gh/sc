@@ -3,6 +3,7 @@ import {
   encodeAbiParameters,
   keccak256,
   stringToBytes,
+  zeroAddress,
   type Address,
   type Hex,
 } from "viem";
@@ -49,14 +50,28 @@ export function deploymentConfigFromSearch(search: string): DeploymentUrlConfig 
   };
 }
 
-export function buildInitCode(creationBytecode: Hex, owner: Address, name: string, symbol: string): Hex {
+export function buildInitCode(creationBytecode: Hex, owner: Address, name: string, symbol: string, weth: Address): Hex {
   return concat([
     creationBytecode,
     encodeAbiParameters(
-      [{ type: "address" }, { type: "string" }, { type: "string" }],
-      [owner, name, symbol],
+      [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
+      [owner, name, symbol, weth],
     ),
   ]);
+}
+
+/** Canonical per-chain WETH (matches script/Deploy.s.sol ChainConfig). */
+export const WETH_BY_CHAIN: Record<number, Address> = {
+  1: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+  10: "0x4200000000000000000000000000000000000006",
+  42161: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
+  8453: "0x4200000000000000000000000000000000000006",
+};
+
+/** WETH for transparent ETH deposits: env override (tests) or the canonical address. */
+export function wethForChain(chainId: number): Address {
+  const override = import.meta.env.VITE_WETH_ADDRESS as Address | undefined;
+  return override ?? WETH_BY_CHAIN[chainId] ?? zeroAddress;
 }
 
 /**

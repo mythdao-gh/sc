@@ -153,7 +153,7 @@ contract ModularTokenCoreInvariantTest is Test {
 
     function setUp() public {
         authority = new OwnedAuthority();
-        token = new ModularTokenCore(authority, address(this), "Token", "TKN");
+        token = new ModularTokenCore(authority, abi.encode(address(this)), address(this), "Token", "TKN", address(0));
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
         token.registerPositionModule(underlying, position);

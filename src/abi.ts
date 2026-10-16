@@ -215,6 +215,16 @@ export const tokenAbi = [
 export const modularCoreAbi = [
   {
     type: "function",
+    name: "addMargin",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "asset", type: "address" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
     name: "authority",
     stateMutability: "view",
     inputs: [],
@@ -387,6 +397,7 @@ export const authorityAbi = [
       { name: "core", type: "address" },
       { name: "caller", type: "address" },
       { name: "selector", type: "bytes4" },
+      { name: "data", type: "bytes" },
     ],
     outputs: [{ name: "", type: "bool" }],
   },

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createPublicClient, createWalletClient, http } from "viem";
+import { createPublicClient, createWalletClient, encodeAbiParameters, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { anvil } from "viem/chains";
 
@@ -50,11 +50,13 @@ async function sendAndWait(walletClient, publicClient, call) {
 }
 
 async function deployModularProfile(walletClient, publicClient, account) {
+  const weth = await deployArtifact(walletClient, publicClient, loadArtifact("MockWETH"));
   const authority = await deployArtifact(
     walletClient, publicClient, loadArtifact("OwnedAuthority"),
   );
   const core = await deployArtifact(
-    walletClient, publicClient, loadArtifact("ModularTokenCore"), [authority, account.address, "Token", "TKN"],
+    walletClient, publicClient, loadArtifact("ModularTokenCore"),
+    [authority, encodeAbiParameters([{ type: "address" }], [account.address]), account.address, "Token", "TKN", weth],
   );
   const bridge = await deployArtifact(
     walletClient, publicClient, loadArtifact("ERC7786BridgeModule"), [account.address, []],
@@ -110,7 +112,8 @@ async function deployToken() {
   const account = privateKeyToAccount(anvilPrivateKey);
   const publicClient = createPublicClient({ chain: anvil, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account, chain: anvil, transport: http(rpcUrl) });
-  const address = await deployArtifact(walletClient, publicClient, artifact, [account.address, "Token", "TKN"]);
+  const weth = await deployArtifact(walletClient, publicClient, loadArtifact("MockWETH"));
+  const address = await deployArtifact(walletClient, publicClient, artifact, [account.address, "Token", "TKN", weth]);
 
   // Wire a mock Axelar adapter + gas service so the UI's cross-chain + gas flow is testable.
   const adapter = await deployArtifact(walletClient, publicClient, loadArtifact("MockAxelar", "MockAxelarAdapter"));

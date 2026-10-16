@@ -40,6 +40,7 @@ import {
   MODULAR_CORE_SALT,
   predictCreateXAddress,
   saltFromText,
+  wethForChain,
 } from "./deploy";
 import {
   TOKEN_COMPILER_VERSION,
@@ -595,7 +596,7 @@ function updateDeployPreview(): void {
   }
   try {
     const salt = saltFromText(saltText);
-    const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, getAddress(ownerValue), name, symbol);
+    const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, getAddress(ownerValue), name, symbol, wethForChain(chainId ?? 1));
     output.textContent = `Predicted address: ${predictCreateXAddress(initCode, salt)}`;
   } catch (error) {
     output.textContent = getErrorMessage(error);
@@ -974,8 +975,11 @@ async function deployModularFromWallet(
   const coreInit = concat([
     MODULAR_CORE_CREATION_BYTECODE,
     encodeAbiParameters(
-      [{ type: "address" }, { type: "address" }, { type: "string" }, { type: "string" }],
-      [authority, owner, name, symbol],
+      [
+        { type: "address" }, { type: "bytes" }, { type: "address" },
+        { type: "string" }, { type: "string" }, { type: "address" },
+      ],
+      [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, wethForChain(targetChain.id)],
     ),
   ]);
   let hash: Hash;
@@ -1037,7 +1041,7 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
     return;
   }
 
-  const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol);
+  const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol, wethForChain(targetChain.id));
   let hash: Hash;
   let predicted: Address | undefined;
 
@@ -1347,7 +1351,7 @@ async function refreshContractState(): Promise<void> {
             address: chainAuthority,
             abi: authorityAbi,
             functionName: "isAuthorized",
-            args: [address, account, ADD_MARGIN_SELECTOR],
+            args: [address, account, ADD_MARGIN_SELECTOR, encodeFunctionData({ abi: modularCoreAbi, functionName: "addMargin", args: [zeroAddress, 0n] })],
           })
         : Promise.resolve(false),
       discoverBridge(client, address),

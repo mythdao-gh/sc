@@ -210,3 +210,33 @@ binding; the core becomes a parameter.
 refresh. Each commits separately.
 
 **Status**: landed (`295615e`, `8486a76`, `8206822`, plus the 6d estimator/report refresh).
+
+## Phase 7 — Bootstrap authority data, per-asset shared positions, native ETH, CREATE3 proxies
+
+User-directed structural changes; each sub-phase commits separately.
+
+1. **7a Authority bootstrap data**: the core constructor takes arbitrary
+   `bytes authorityData` forwarded to `authority.claim(data)`, so a deployment can start
+   on a more advanced authority (not just `OwnedAuthority`). `RoleAuthority` (per-core
+   admin + operator set, bootstrap data = `abi.encode(admin, operators[])`) ships as the
+   demonstration. `IPositionModule`-side interfaces unchanged.
+2. **7b Per-asset shared position modules**: position modules are per-asset again
+   (`ERC4626PositionModule(asset, vault)`), but one instance is shared by every core
+   depositing that asset: the module keeps a per-core share ledger, and yield/loss
+   accrues pro-rata to all participating cores, denominated transparently in the base
+   asset (shares are minted/burned under the hood; cores only ever see base-asset
+   amounts). The core re-verifies `module.asset() == asset` on registration.
+3. **7c Transparent ETH wrapping**: both `Token` and `ModularTokenCore` hold a `weth`
+   config and expose `depositEth(target)` (payable; wraps to WETH and credits shares)
+   and `withdrawEth(amount, target)` (burns, unwraps WETH, sends native ETH). Plain ETH
+   transfers to the contract auto-deposit (transparent wrapping); WETH's unwrap sends
+   are accepted without re-depositing.
+4. **7d CREATE3 bootstrap proxy**: a `BootstrapProxy` deployed via CreateX
+   `deployCreate3` (address depends only on the salt, never the initcode) receives its
+   implementation plus per-chain bootstrap config in a second step
+   (`bootstrap(impl, data)`, one-time, gated by its immutable bootstrapper) and then
+   delegates. Token/core name, symbol, owner/authority(+data), and WETH live in proxy
+   storage via an `initialize` entrypoint, so per-chain configuration (e.g. each chain's
+   WETH) no longer perturbs the user-facing address: the address is stable across all
+   chains for all brands. Deploy scripts deploy impl (CREATE2) + proxy (CREATE3) +
+   bootstrap; TypeScript predicts the CREATE3 address for the UI.

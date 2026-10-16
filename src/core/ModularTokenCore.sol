@@ -9,6 +9,7 @@ import {IAuthorityModule, IAuthorityClaimable} from "../interfaces/IAuthorityMod
 import {IBridgeCore} from "../interfaces/IBridgeCore.sol";
 import {IModule, ModuleCapabilities} from "../interfaces/IModule.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
+import {IWETH} from "../interfaces/IWETH.sol";
 
 /// @notice Minimal modular token core. Administrative authorization is delegated to a
 ///         pluggable authority module (EOA/multisig, governance, or a null module for
@@ -45,6 +46,9 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     error InsufficientManagedAssets(IERC20 asset, uint256 required, uint256 available);
     error UnexpectedBalanceDelta(IERC20 asset, uint256 expected, uint256 actual);
     error UnexpectedAllowanceDelta(IERC20 asset, uint256 expected, uint256 actual);
+    error AlreadyInitialized();
+    error WethNotConfigured();
+    error EthSendFailed();
 
     uint256 public constant MAX_MARGIN = 64;
     uint256 public constant MODULE_MINT_CAP = 1_000_000_000_000_000_000;
@@ -52,6 +56,14 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     IAuthorityModule public authority;
     address public feeRecipient;
     bool public moduleSetFinalized;
+    /// @notice Wrapped-native asset used for transparent ETH deposits/withdrawals.
+    address public weth;
+
+    // Name/symbol live in our own storage (not OZ ERC20's constructor-only fields) so
+    // the proxy bootstrap path can set them in the proxy's storage context.
+    string private _tokenName;
+    string private _tokenSymbol;
+    uint64 private _initialized;
 
     mapping(address module => uint256 capabilities) public moduleCapabilities;
     mapping(IERC20 asset => uint256 bits) public margin;
@@ -65,18 +77,67 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     PositionRegistration[] public positionModules;
     uint256 public moduleMintOutstanding;
 
-    constructor(IAuthorityModule authority_, address initialHolder, string memory name, string memory symbol)
-        ERC20(name, symbol)
-    {
+    /// @param authorityData arbitrary bootstrap payload forwarded to the authority's
+    ///        claim hook, so a deployment can start on a more advanced authority
+    ///        (OwnedAuthority expects abi.encode(owner); NullAuthority ignores it).
+    constructor(
+        IAuthorityModule authority_,
+        bytes memory authorityData,
+        address initialHolder,
+        string memory name_,
+        string memory symbol_,
+        address weth_
+    ) ERC20("", "") {
+        _initialized = 1; // lock this context (direct deploy, or proxy implementation)
+        _initialize(authority_, authorityData, initialHolder, name_, symbol_, weth_);
+    }
+
+    /// @notice One-time initializer for the CREATE3 bootstrap-proxy path. Runs in the
+    ///         proxy's storage context; `data` is
+    ///         abi.encode(authority, authorityData, initialHolder, name, symbol, weth).
+    function initialize(bytes calldata data) external {
+        if (_initialized != 0) revert AlreadyInitialized();
+        _initialized = 1;
+        (
+            IAuthorityModule authority_,
+            bytes memory authorityData,
+            address initialHolder,
+            string memory name_,
+            string memory symbol_,
+            address weth_
+        ) = abi.decode(data, (IAuthorityModule, bytes, address, string, string, address));
+        _initialize(authority_, authorityData, initialHolder, name_, symbol_, weth_);
+    }
+
+    function _initialize(
+        IAuthorityModule authority_,
+        bytes memory authorityData,
+        address initialHolder,
+        string memory name_,
+        string memory symbol_,
+        address weth_
+    ) internal {
         if (address(authority_).code.length == 0) revert InvalidAuthority();
         if (initialHolder == address(0)) revert InvalidAddress();
         authority = authority_;
         feeRecipient = initialHolder;
+        _tokenName = name_;
+        _tokenSymbol = symbol_;
+        weth = weth_;
         // Multi-tenant authorities (e.g. OwnedAuthority) learn their per-core owner here.
         // The claim is keyed by msg.sender, so it is safe even before our code exists;
-        // authorities without a claim hook simply ignore the call.
-        try IAuthorityClaimable(address(authority_)).claim(abi.encode(initialHolder)) {} catch {}
+        // authorities without a claim hook simply ignore the call. The data is opaque to
+        // the core: advanced authorities decode whatever bootstrap they need from it.
+        try IAuthorityClaimable(address(authority_)).claim(authorityData) {} catch {}
         _mint(initialHolder, 1_000_000_000_000_000_000);
+    }
+
+    function name() public view override returns (string memory) {
+        return _tokenName;
+    }
+
+    function symbol() public view override returns (string memory) {
+        return _tokenSymbol;
     }
 
     modifier onlyAuthority() {
@@ -85,7 +146,9 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     }
 
     function _checkAuthority() internal view {
-        if (!authority.isAuthorized(address(this), msg.sender, msg.sig)) revert AuthorityUnauthorized(msg.sender);
+        if (!authority.isAuthorized(address(this), msg.sender, msg.sig, msg.data)) {
+            revert AuthorityUnauthorized(msg.sender);
+        }
     }
 
     function positionModuleCount() external view returns (uint256) {
@@ -257,14 +320,62 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
 
         _burn(msg.sender, amount);
 
-        uint256 targetBefore = asset.balanceOf(target);
-        asset.safeTransfer(target, expected);
-        uint256 targetDelta = asset.balanceOf(target) - targetBefore;
-        if (targetDelta != expected) revert UnexpectedBalanceDelta(asset, expected, targetDelta);
+        // A self-transfer (the ETH unwrap path) leaves our own balance unchanged.
+        if (target != address(this)) {
+            uint256 targetBefore = asset.balanceOf(target);
+            asset.safeTransfer(target, expected);
+            uint256 targetDelta = asset.balanceOf(target) - targetBefore;
+            if (targetDelta != expected) revert UnexpectedBalanceDelta(asset, expected, targetDelta);
+        }
     }
 
     function withdraw(IERC20 asset, uint256 amount, address target) external nonReentrant returns (uint256) {
         return _withdrawAssets(asset, amount, target);
+    }
+
+    /// @notice Deposit native ETH: it is wrapped to WETH transparently and shares are
+    ///         credited exactly as a same-sized WETH deposit would be.
+    function depositEth(address target) external payable nonReentrant returns (uint256) {
+        return _depositEth(target, msg.value);
+    }
+
+    function _depositEth(address target, uint256 amount) internal returns (uint256 minted) {
+        address w = weth;
+        if (w == address(0)) revert WethNotConfigured();
+        IERC20 wethToken = IERC20(w);
+        uint256 managed = managedAssets(wethToken);
+        uint256 feeBits = margin[wethToken];
+        if (feeBits == 0) revert MarginRequired(wethToken);
+        if (feeBits > MAX_MARGIN) revert MarginTooLarge(wethToken);
+        if (amount == 0) revert DepositAmountRequired();
+        uint256 gross = (amount * totalSupply()) / managed;
+        uint256 fee = gross >> feeBits;
+        if (fee == 0) revert FeeRoundsToZero(wethToken);
+        minted = gross - fee;
+        uint256 beforeBalance = wethToken.balanceOf(address(this));
+        IWETH(w).deposit{value: amount}();
+        uint256 received = wethToken.balanceOf(address(this)) - beforeBalance;
+        if (received != amount) revert UnexpectedBalanceDelta(wethToken, amount, received);
+        _mint(feeRecipient, fee);
+        _mint(target, minted);
+    }
+
+    /// @notice Burn `amount` shares and receive the underlying value as native ETH:
+    ///         the WETH withdrawal is unwrapped transparently.
+    function withdrawEth(uint256 amount, address payable target) external nonReentrant returns (uint256 expected) {
+        address w = weth;
+        if (w == address(0)) revert WethNotConfigured();
+        expected = _withdrawAssets(IERC20(w), amount, address(this));
+        IWETH(w).withdraw(expected);
+        (bool ok,) = target.call{value: expected}("");
+        if (!ok) revert EthSendFailed();
+    }
+
+    /// @dev Plain ETH transfers auto-deposit (transparent wrapping); WETH's unwrap
+    ///      sends during withdrawEth are accepted without re-depositing.
+    receive() external payable {
+        if (msg.sender == weth) return;
+        _depositEth(msg.sender, msg.value);
     }
 
     function withdrawApprove(IERC20 asset, uint256 amount, address target)

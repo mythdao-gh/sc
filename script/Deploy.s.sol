@@ -122,15 +122,18 @@ contract DeployScript is Script {
         vm.startBroadcast(deployer);
 
         Token token = Token(
-            deployCreate2Once(
-                SALT,
-                abi.encodePacked(
-                    type(Token).creationCode,
-                    abi.encode(
-                        deployer, vm.envOr("TOKEN_NAME", string("Token")), vm.envOr("TOKEN_SYMBOL", string("TKN"))
+            payable(deployCreate2Once(
+                    SALT,
+                    abi.encodePacked(
+                        type(Token).creationCode,
+                        abi.encode(
+                            deployer,
+                            vm.envOr("TOKEN_NAME", string("Token")),
+                            vm.envOr("TOKEN_SYMBOL", string("TKN")),
+                            local.weth
+                        )
                     )
-                )
-            )
+                ))
         );
         AxelarGatewayAdapter adapter =
             AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));

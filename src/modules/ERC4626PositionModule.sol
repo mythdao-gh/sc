@@ -48,7 +48,7 @@ contract ERC4626PositionModule is IPositionModule {
     function setVault(address core, IERC20 asset, IERC4626 vault) external {
         if (core == address(0) || address(vault) == address(0)) revert InvalidAddress();
         IAuthorityModule authority = ICoreAuthorityView(core).authority();
-        if (!authority.isAuthorized(core, msg.sender, msg.sig)) revert NotAuthorized(core, msg.sender);
+        if (!authority.isAuthorized(core, msg.sender, msg.sig, msg.data)) revert NotAuthorized(core, msg.sender);
         if (vault.asset() != address(asset)) revert VaultAssetMismatch(core, asset, vault.asset());
         Position storage position = positions[core][asset];
         if (address(position.vault) != address(0)) revert VaultAlreadyBound(core, asset);

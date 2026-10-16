@@ -20,7 +20,9 @@ contract ERC7786BridgeModuleTest is Test {
     MockGateway internal gateway;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(), address(this), "Token", "TKN");
+        token = new ModularTokenCore(
+            new OwnedAuthority(), abi.encode(address(this)), address(this), "Token", "TKN", address(0)
+        );
         bridge = new ERC7786BridgeModule(address(this), new CrosschainLinked.Link[](0));
         gateway = new MockGateway();
         token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
@@ -104,7 +106,8 @@ contract ERC7786BridgeModuleTest is Test {
     }
 
     function test_oneBridgeServesManyCores() public {
-        ModularTokenCore other = new ModularTokenCore(new OwnedAuthority(), ALICE, "Other", "OTHR");
+        ModularTokenCore other =
+            new ModularTokenCore(new OwnedAuthority(), abi.encode(ALICE), ALICE, "Other", "OTHR", address(0));
         vm.prank(ALICE);
         other.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
 
@@ -121,7 +124,8 @@ contract ERC7786BridgeModuleTest is Test {
         assertEq(token.totalSupply(), tokenSupplyBefore);
 
         // An unregistered core rejects the bridge's mint.
-        ModularTokenCore stranger = new ModularTokenCore(new OwnedAuthority(), ALICE, "Stranger", "STGR");
+        ModularTokenCore stranger =
+            new ModularTokenCore(new OwnedAuthority(), abi.encode(ALICE), ALICE, "Stranger", "STGR", address(0));
         vm.prank(address(gateway));
         vm.expectRevert();
         bridge.receiveMessage(
@@ -151,7 +155,8 @@ contract ERC7786BridgeModuleTest is Test {
     }
 
     function test_unregisteredBridgeCannotMint() public {
-        ModularTokenCore bare = new ModularTokenCore(new OwnedAuthority(), address(this), "X", "X");
+        ModularTokenCore bare =
+            new ModularTokenCore(new OwnedAuthority(), abi.encode(address(this)), address(this), "X", "X", address(0));
         ERC7786BridgeModule orphan = new ERC7786BridgeModule(address(this), new CrosschainLinked.Link[](0));
         MockGateway orphanGateway = new MockGateway();
         orphan.addChain(address(orphanGateway), REMOTE_CHAIN_ID);

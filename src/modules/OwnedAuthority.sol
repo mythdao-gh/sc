@@ -24,7 +24,7 @@ contract OwnedAuthority is IAuthorityModule {
         ownerOf[msg.sender] = owner_;
     }
 
-    function isAuthorized(address core, address caller, bytes4) external view returns (bool) {
+    function isAuthorized(address core, address caller, bytes4, bytes calldata) external view returns (bool) {
         address owner = ownerOf[core];
         if (owner == address(0)) revert CoreNotClaimed(core);
         return caller == owner;

@@ -31,7 +31,9 @@ contract CreateXForkTest is Test {
     }
 
     function test_fork_create2AddressMatchesDeployCreate2() public {
-        bytes memory initCode = abi.encodePacked(type(Token).creationCode, abi.encode(DEPLOYER, "Token", "TKN"));
+        bytes memory initCode = abi.encodePacked(
+            type(Token).creationCode, abi.encode(DEPLOYER, "Token", "TKN", 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2)
+        );
         address predicted = create2Address(SALT, initCode);
         vm.assume(predicted.code.length == 0);
 

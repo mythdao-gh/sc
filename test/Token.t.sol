@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Token} from "../src/Token.sol";
 import {FalseApproveToken} from "./mocks/FalseApproveToken.sol";
 import {MockUnderlying} from "./mocks/MockUnderlying.sol";
+import {MockWETH} from "./mocks/MockWETH.sol";
 
 contract TokenTest is Test {
     address internal constant ALICE = address(0xA11CE);
@@ -13,7 +14,7 @@ contract TokenTest is Test {
     MockUnderlying internal underlying;
 
     function setUp() public {
-        token = new Token(address(this), "Token", "TKN");
+        token = new Token(address(this), "Token", "TKN", address(0));
         underlying = new MockUnderlying();
     }
 
@@ -233,5 +234,71 @@ contract TokenTest is Test {
         vm.expectRevert();
         token.subMargin(underlying, amount);
         vm.stopPrank();
+    }
+}
+
+contract TokenEthWrapTest is Test {
+    address internal constant ALICE = address(0xA11CE);
+
+    Token internal token;
+    MockWETH internal weth;
+
+    function setUp() public {
+        weth = new MockWETH();
+        token = new Token(address(this), "Token", "TKN", address(weth));
+        token.addMargin(weth, 3);
+        // Seed reserves so the exchange rate is defined.
+        weth.deposit{value: 10 ether}();
+        weth.transfer(address(token), 10 ether);
+        vm.deal(ALICE, 100 ether);
+    }
+
+    function test_depositEthWrapsAndCreditsShares() public {
+        uint256 expected = 1 ether * token.totalSupply() / 10 ether;
+        uint256 fee = expected >> 3;
+        vm.prank(ALICE);
+        uint256 minted = token.depositEth{value: 1 ether}(ALICE);
+        assertEq(minted, expected - fee);
+        assertEq(weth.balanceOf(address(token)), 11 ether);
+        assertEq(token.balanceOf(ALICE), expected - fee);
+    }
+
+    function test_withdrawEthUnwrapsToNativeEth() public {
+        vm.prank(ALICE);
+        token.depositEth{value: 1 ether}(ALICE);
+        uint256 shares = token.balanceOf(ALICE);
+        uint256 before = ALICE.balance;
+        uint256 expected = shares * weth.balanceOf(address(token)) / token.totalSupply();
+        vm.prank(ALICE);
+        uint256 out = token.withdrawEth(shares, payable(ALICE));
+        assertEq(out, expected);
+        assertGt(out, 0);
+        assertEq(ALICE.balance, before + out);
+        assertEq(weth.balanceOf(ALICE), 0, "ALICE holds native ETH, not WETH");
+    }
+
+    function test_receiveAutoDeposits() public {
+        vm.prank(ALICE);
+        (bool ok,) = address(token).call{value: 1 ether}("");
+        assertTrue(ok);
+        assertGt(token.balanceOf(ALICE), 0, "plain ETH send auto-deposits");
+        assertEq(weth.balanceOf(address(token)), 11 ether);
+    }
+
+    function test_wethUnwrapSendIsNotRedeposited() public {
+        // Simulate WETH's unwrap send landing in receive(): no auto-deposit.
+        uint256 supplyBefore = token.totalSupply();
+        vm.prank(address(weth));
+        (bool ok,) = address(token).call{value: 1 ether}("");
+        assertTrue(ok);
+        assertEq(token.totalSupply(), supplyBefore, "unwrap send must not mint shares");
+    }
+
+    function test_ethPathsRevertWithoutWeth() public {
+        Token bare = new Token(address(this), "Bare", "BARE", address(0));
+        vm.expectRevert(Token.WethNotConfigured.selector);
+        bare.depositEth{value: 1 ether}(ALICE);
+        vm.expectRevert(Token.WethNotConfigured.selector);
+        bare.withdrawEth(1, payable(ALICE));
     }
 }

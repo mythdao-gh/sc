@@ -6,6 +6,8 @@ import {IAuthorityModule} from "../../src/interfaces/IAuthorityModule.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
 import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {NullAuthority} from "../../src/modules/NullAuthority.sol";
+import {RoleAuthority} from "../../src/modules/RoleAuthority.sol";
+import {MockWETH} from "../mocks/MockWETH.sol";
 import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
 import {ModuleCapabilities} from "../../src/interfaces/IModule.sol";
 import {MockUnderlying} from "../mocks/MockUnderlying.sol";
@@ -29,19 +31,19 @@ contract ModularTokenAuthorityTest is Test {
     function setUp() public {
         authority = new OwnedAuthority();
         nullAuthority = new NullAuthority();
-        token = new ModularTokenCore(authority, address(this), "Token", "TKN");
+        token = new ModularTokenCore(authority, abi.encode(address(this)), address(this), "Token", "TKN", address(0));
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
     }
 
     function test_constructorRejectsEoaAuthority() public {
         vm.expectRevert();
-        new ModularTokenCore(IAuthorityModule(ALICE), address(this), "X", "X");
+        new ModularTokenCore(IAuthorityModule(ALICE), abi.encode(address(this)), address(this), "X", "X", address(0));
     }
 
     function test_constructorRejectsZeroInitialHolder() public {
         vm.expectRevert();
-        new ModularTokenCore(authority, address(0), "X", "X");
+        new ModularTokenCore(authority, abi.encode(address(0)), address(0), "X", "X", address(0));
     }
 
     function test_initialSupplyAndFeeRecipientGoToInitialHolder() public view {
@@ -66,7 +68,8 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_multisigAuthorityOwnerCanAdminister() public {
         OwnedAuthority multisigAuthority = new OwnedAuthority();
-        ModularTokenCore multisigToken = new ModularTokenCore(multisigAuthority, MULTISIG, "Token", "TKN");
+        ModularTokenCore multisigToken =
+            new ModularTokenCore(multisigAuthority, abi.encode(MULTISIG), MULTISIG, "Token", "TKN", address(0));
         vm.prank(MULTISIG);
         multisigToken.addMargin(underlying, 3);
         assertEq(multisigToken.margin(underlying), 3);
@@ -74,7 +77,7 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_sharedAuthorityIsolatesCoreOwners() public {
         // One authority deployment serves both cores with different owners.
-        ModularTokenCore other = new ModularTokenCore(authority, ALICE, "Other", "OTHR");
+        ModularTokenCore other = new ModularTokenCore(authority, abi.encode(ALICE), ALICE, "Other", "OTHR", address(0));
         assertEq(authority.ownerOf(address(token)), address(this));
         assertEq(authority.ownerOf(address(other)), ALICE);
 
@@ -100,7 +103,7 @@ contract ModularTokenAuthorityTest is Test {
         // An authority that never saw a claim for this core authorizes nothing.
         OwnedAuthority fresh = new OwnedAuthority();
         vm.expectRevert();
-        fresh.isAuthorized(address(token), address(this), bytes4(0xdeadbeef));
+        fresh.isAuthorized(address(token), address(this), bytes4(0xdeadbeef), "");
     }
 
     function test_authorityRotationTransfersPower() public {
@@ -234,5 +237,40 @@ contract ModularTokenAuthorityTest is Test {
         token.moduleMint(ALICE, 1 ether);
         vm.prank(address(position));
         token.allocate(underlying, 1 ether);
+    }
+
+    /// @notice A core can be constructed directly onto a richer authority: the role
+    ///         authority learns its admin and operator set from constructor bootstrap data.
+    function test_constructorBootstrapsRoleAuthority() public {
+        RoleAuthority roles = new RoleAuthority();
+        address[] memory ops = new address[](1);
+        ops[0] = ALICE;
+        ModularTokenCore roleToken =
+            new ModularTokenCore(roles, abi.encode(address(this), ops), address(this), "RoleToken", "ROLE", address(0));
+        assertEq(roles.adminOf(address(roleToken)), address(this));
+        assertTrue(roles.isOperator(address(roleToken), ALICE));
+        // The operator is authorized immediately: the deployment started advanced.
+        vm.prank(ALICE);
+        roleToken.addMargin(underlying, 3);
+        assertEq(roleToken.margin(underlying), 3);
+        // Strangers remain unauthorized.
+        vm.prank(MULTISIG);
+        vm.expectRevert();
+        roleToken.addMargin(underlying, 3);
+        // Admin manages the operator set.
+        roles.setOperator(address(roleToken), MULTISIG, true);
+        vm.prank(MULTISIG);
+        roleToken.addMargin(underlying, 1);
+        assertEq(roleToken.margin(underlying), 4);
+    }
+
+    function test_roleAuthorityClaimRejectsReclaimAndZeroAdmin() public {
+        RoleAuthority roles = new RoleAuthority();
+        vm.expectRevert(RoleAuthority.InvalidAdmin.selector);
+        roles.claim(abi.encode(address(0), new address[](0)));
+        address[] memory ops = new address[](0);
+        roles.claim(abi.encode(ALICE, ops));
+        vm.expectRevert(abi.encodeWithSelector(RoleAuthority.CoreAlreadyClaimed.selector, address(this)));
+        roles.claim(abi.encode(address(this), ops));
     }
 }

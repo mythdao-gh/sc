@@ -13,7 +13,7 @@ contract NullAuthority is IAuthorityModule {
         return true;
     }
 
-    function isAuthorized(address, address, bytes4) external pure returns (bool) {
+    function isAuthorized(address, address, bytes4, bytes calldata) external pure returns (bool) {
         return false;
     }
 }

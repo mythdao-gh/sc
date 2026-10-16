@@ -99,13 +99,17 @@ contract DeployModularScript is Script {
         return type(NullAuthority).creationCode;
     }
 
-    function coreInitCode(address authority, address holder, string memory name, string memory symbol)
-        internal
-        pure
-        returns (bytes memory)
-    {
+    function coreInitCode(
+        address authority,
+        bytes memory authorityData,
+        address holder,
+        string memory name,
+        string memory symbol,
+        address weth
+    ) internal pure returns (bytes memory) {
         return abi.encodePacked(
-            type(ModularTokenCore).creationCode, abi.encode(IAuthorityModule(authority), holder, name, symbol)
+            type(ModularTokenCore).creationCode,
+            abi.encode(IAuthorityModule(authority), authorityData, holder, name, symbol, weth)
         );
     }
 
@@ -200,8 +204,11 @@ contract DeployModularScript is Script {
 
         address authority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode());
         address nullAuthority = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
-        ModularTokenCore core =
-            ModularTokenCore(deployCreate2Once(CORE_SALT, coreInitCode(authority, deployer, name, symbol)));
+        ModularTokenCore core = ModularTokenCore(
+            payable(deployCreate2Once(
+                    CORE_SALT, coreInitCode(authority, abi.encode(deployer), deployer, name, symbol, local.weth)
+                ))
+        );
 
         ERC7786BridgeModule bridge;
         AxelarGatewayAdapter adapter;

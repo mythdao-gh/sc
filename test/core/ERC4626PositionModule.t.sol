@@ -19,7 +19,9 @@ contract ERC4626PositionModuleTest is Test {
     ERC4626PositionModule internal position;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(), address(this), "Token", "TKN");
+        token = new ModularTokenCore(
+            new OwnedAuthority(), abi.encode(address(this)), address(this), "Token", "TKN", address(0)
+        );
         underlying = new MockUnderlying();
         vault = new MockERC4626Vault(underlying);
         position = new ERC4626PositionModule();
@@ -61,7 +63,8 @@ contract ERC4626PositionModuleTest is Test {
     }
 
     function test_oneModuleVaultsManyCores() public {
-        ModularTokenCore other = new ModularTokenCore(new OwnedAuthority(), ALICE, "Other", "OTHR");
+        ModularTokenCore other =
+            new ModularTokenCore(new OwnedAuthority(), abi.encode(ALICE), ALICE, "Other", "OTHR", address(0));
         vm.prank(ALICE);
         other.registerPositionModule(underlying, position);
         vm.prank(ALICE);

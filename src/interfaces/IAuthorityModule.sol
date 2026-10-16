@@ -5,9 +5,14 @@ pragma solidity ^0.8.26;
 ///         many cores: every check names the core explicitly, so the module is shared
 ///         infrastructure rather than per-deployment state.
 interface IAuthorityModule {
+    /// @param data the full calldata of the call being authorized, so authorities can
+    ///        enforce richer policies than per-selector (spend limits, target allowlists).
     /// @return True when `caller` may invoke the core function identified by `selector`
     ///         on behalf of `core`.
-    function isAuthorized(address core, address caller, bytes4 selector) external view returns (bool);
+    function isAuthorized(address core, address caller, bytes4 selector, bytes calldata data)
+        external
+        view
+        returns (bool);
 }
 
 /// @notice Optional bootstrap hook: a core calls this from its constructor (and during
