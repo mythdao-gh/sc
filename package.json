@@ -21,5 +21,6 @@
     "@types/node": "^24.10.0",
     "typescript": "^5.9.3",
     "vite": "^7.1.12"
-  }
+  },
+  "license": "(CC0-1.0 OR Unlicense OR WTFPL)"
 }

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 /// @notice ERC-7786 gateway mock that speaks the Axelar adapter read API, for e2e UI tests.

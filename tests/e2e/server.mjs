@@ -54,7 +54,7 @@ async function deployModularProfile(walletClient, publicClient, account) {
     walletClient, publicClient, loadArtifact("OwnedAuthority"),
   );
   const core = await deployArtifact(
-    walletClient, publicClient, loadArtifact("ModularTokenCore"), [authority, account.address, "GoatCoin", "GOAT"],
+    walletClient, publicClient, loadArtifact("ModularTokenCore"), [authority, account.address, "Token", "TKN"],
   );
   const bridge = await deployArtifact(
     walletClient, publicClient, loadArtifact("ERC7786BridgeModule"), [account.address, []],
@@ -110,7 +110,7 @@ async function deployToken() {
   const account = privateKeyToAccount(anvilPrivateKey);
   const publicClient = createPublicClient({ chain: anvil, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account, chain: anvil, transport: http(rpcUrl) });
-  const address = await deployArtifact(walletClient, publicClient, artifact, [account.address, "GoatCoin", "GOAT"]);
+  const address = await deployArtifact(walletClient, publicClient, artifact, [account.address, "Token", "TKN"]);
 
   // Wire a mock Axelar adapter + gas service so the UI's cross-chain + gas flow is testable.
   const adapter = await deployArtifact(walletClient, publicClient, loadArtifact("MockAxelar", "MockAxelarAdapter"));

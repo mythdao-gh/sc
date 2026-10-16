@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -12,7 +12,7 @@ contract TokenSymbolicTest is Test {
     MockUnderlying internal underlying;
 
     function setUp() public {
-        token = new Token(address(this), "GoatCoin", "GOAT");
+        token = new Token(address(this), "Token", "TKN");
         underlying = new MockUnderlying();
     }
 

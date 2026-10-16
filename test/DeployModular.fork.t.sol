@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -29,7 +29,7 @@ contract DeployModularForkTest is Test, DeployModularScript {
     function test_fork_modularTopologyAddressesAreDeterministic() public {
         address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode());
         assertPredictedDeployment(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
-        address core = assertPredictedDeployment(CORE_SALT, coreInitCode(authority, DEPLOYER, "GoatCoin", "GOAT"));
+        address core = assertPredictedDeployment(CORE_SALT, coreInitCode(authority, DEPLOYER, "Token", "TKN"));
         assertPredictedDeployment(BRIDGE_SALT, bridgeInitCode(DEPLOYER));
         assertPredictedDeployment(ADAPTER_SALT, adapterInitCode(currentChain().axelarGateway, DEPLOYER));
 
@@ -37,7 +37,7 @@ contract DeployModularForkTest is Test, DeployModularScript {
         ModularTokenCoreView coreView = ModularTokenCoreView(core);
         assertEq(address(coreView.authority()), authority);
         assertEq(coreView.balanceOf(DEPLOYER), coreView.totalSupply());
-        assertEq(coreView.name(), "GoatCoin");
+        assertEq(coreView.name(), "Token");
     }
 
     /// @notice A second deployer reuses every shared module: the overrides deploy only

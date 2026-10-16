@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -13,14 +13,14 @@ contract TokenTest is Test {
     MockUnderlying internal underlying;
 
     function setUp() public {
-        token = new Token(address(this), "GoatCoin", "GOAT");
+        token = new Token(address(this), "Token", "TKN");
         underlying = new MockUnderlying();
     }
 
     function test_constructorMintsInitialSupplyToOwner() public view {
         assertEq(token.owner(), address(this));
-        assertEq(token.name(), "GoatCoin");
-        assertEq(token.symbol(), "GOAT");
+        assertEq(token.name(), "Token");
+        assertEq(token.symbol(), "TKN");
         assertEq(token.decimals(), 18);
         assertEq(token.totalSupply(), 1_000_000_000_000_000_000);
         assertEq(token.balanceOf(address(this)), token.totalSupply());

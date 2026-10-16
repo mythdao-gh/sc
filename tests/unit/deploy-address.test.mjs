@@ -23,10 +23,10 @@ const artifact = JSON.parse(readFileSync(new URL("../../out/Token.sol/Token.json
 const forgeDeployer = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 
 test("CreateX address prediction matches the Forge deployment", () => {
-  const initCode = buildInitCode(artifact.bytecode.object, forgeDeployer, "GoatCoin", "GOAT");
+  const initCode = buildInitCode(artifact.bytecode.object, forgeDeployer, "Token", "TKN");
   assert.equal(
     predictCreateXAddress(initCode).toLowerCase(),
-    "0x6b5cea40ef69cc7e2fbdb784b1a7d83f3e5e63c6",
+    "0x412ab4ed6fee7f8151d7ffafdeea97ad1c25c0d2",
   );
 });
 
@@ -34,17 +34,17 @@ test("deployment identity can be configured from URL parameters", () => {
   const config = deploymentConfigFromSearch("?salt=copy-salt&name=Copy%20Token&symbol=COPY");
   assert.deepEqual(config, { salt: "copy-salt", name: "Copy Token", symbol: "COPY" });
   assert.equal(saltFromText(config.salt), saltFromText("copy-salt"));
-  assert.notEqual(saltFromText(config.salt), saltFromText("goatcoin"));
+  assert.notEqual(saltFromText(config.salt), saltFromText("token"));
 });
 
 // Ground truth: the addresses the mainnet-fork broadcast actually deployed to
 // (test/DeployModular.fork.t.sol asserts these match on-chain).
 const forkDeployer = "0x00000000000000000000000000000000deadbeef";
 const forkDeployed = {
-  authority: "0x8129120e5279e24c61758fE4E47F92a02F2AF2D3",
-  nullAuthority: "0xCC7841EDB7365d463AE6BA5487fE5d6836CF439F",
-  core: "0x4892a54363C7E48772a87c727ba9B583950c3752",
-  bridge: "0xF42BF9803c33Acb7Ac8071c66f047083c0BF3615",
+  authority: "0xC5A6c30c2405E20ad855d0237D70A50bb58d3990",
+  nullAuthority: "0xf4B4a24bA0aC265F6C9169C023cE22abACF921Fb",
+  core: "0x944AA1d6DA1AB276285eCb76e91c8B7b153a8Eea",
+  bridge: "0x781898Beb958959CFc053Ccc62BEa21c66fd1A64",
 };
 
 test("modular topology predictions match the fork broadcast", () => {
@@ -61,7 +61,7 @@ test("modular topology predictions match the fork broadcast", () => {
     MODULAR_CORE_CREATION_BYTECODE,
     encodeAbiParameters(
       [{ type: "address" }, { type: "address" }, { type: "string" }, { type: "string" }],
-      [authority, forkDeployer, "GoatCoin", "GOAT"],
+      [authority, forkDeployer, "Token", "TKN"],
     ),
   ]);
   const core = predictCreateXAddress(coreInit, MODULAR_CORE_SALT);

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -32,7 +32,7 @@ contract TokenAxelarForkTest is Test {
 
     function test_fork_crosschainTransferRoutesThroughAxelarGateway() public {
         AxelarGatewayAdapter adapter = new AxelarGatewayAdapter(IAxelarGateway(AXELAR_GATEWAY_MAINNET), address(this));
-        Token token = new Token(address(this), "GoatCoin", "GOAT");
+        Token token = new Token(address(this), "Token", "TKN");
 
         adapter.registerChainEquivalence(InteroperableAddress.formatEvmV1(10), "optimism");
         adapter.registerRemoteGateway(InteroperableAddress.formatEvmV1(10, REMOTE_ADAPTER));

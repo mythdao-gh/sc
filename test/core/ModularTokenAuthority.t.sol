@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -29,7 +29,7 @@ contract ModularTokenAuthorityTest is Test {
     function setUp() public {
         authority = new OwnedAuthority();
         nullAuthority = new NullAuthority();
-        token = new ModularTokenCore(authority, address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(authority, address(this), "Token", "TKN");
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
     }
@@ -66,7 +66,7 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_multisigAuthorityOwnerCanAdminister() public {
         OwnedAuthority multisigAuthority = new OwnedAuthority();
-        ModularTokenCore multisigToken = new ModularTokenCore(multisigAuthority, MULTISIG, "GoatCoin", "GOAT");
+        ModularTokenCore multisigToken = new ModularTokenCore(multisigAuthority, MULTISIG, "Token", "TKN");
         vm.prank(MULTISIG);
         multisigToken.addMargin(underlying, 3);
         assertEq(multisigToken.margin(underlying), 3);

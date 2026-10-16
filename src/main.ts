@@ -222,7 +222,7 @@ function formById(id: string): HTMLFormElement {
   return byId<HTMLFormElement>(id);
 }
 
-const SESSION_DEPLOYMENT_PREFIX = "goatcoin.session-deployment.";
+const SESSION_DEPLOYMENT_PREFIX = "modular-token.session-deployment.";
 
 function sessionDeploymentKey(targetChainId: number): string {
   return `${SESSION_DEPLOYMENT_PREFIX}${targetChainId}`;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -135,7 +135,7 @@ contract TokenInvariantTest is Test {
     TokenInvariantHandler internal handler;
 
     function setUp() public {
-        token = new Token(OWNER, "GoatCoin", "GOAT");
+        token = new Token(OWNER, "Token", "TKN");
         underlying = new MockUnderlying();
         gateway = new MockGateway();
         underlying.mint(address(token), 1_000 ether);

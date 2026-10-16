@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -19,7 +19,7 @@ contract ERC4626PositionModuleTest is Test {
     ERC4626PositionModule internal position;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(), address(this), "Token", "TKN");
         underlying = new MockUnderlying();
         vault = new MockERC4626Vault(underlying);
         position = new ERC4626PositionModule();

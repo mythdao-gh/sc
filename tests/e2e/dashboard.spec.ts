@@ -105,7 +105,7 @@ test("discovers EIP-6963 wallets, connects, reads, and gates owner controls", as
   await expect(page.locator("#wallet-select")).toContainText("Anvil Viewer Wallet");
 
   await page.getByRole("button", { name: "Connect wallet" }).click();
-  await expect(page.locator("#token-name")).toHaveText("GoatCoin");
+  await expect(page.locator("#token-name")).toHaveText("Token");
   await expect(page.locator("#network-pill")).toHaveText("Anvil");
   await expect(page.locator("#owner-panel")).toBeVisible();
   await expect(page.locator("#add-chain-form")).toBeVisible();
@@ -130,7 +130,7 @@ test("executes a token transfer against Anvil", async ({ page }) => {
 
   await page.locator("#balance-form input[name=account]").fill(recipient);
   await page.locator("#balance-form button[type=submit]").click();
-  await expect(page.locator("#balance-result")).toContainText("0.1 GOAT");
+  await expect(page.locator("#balance-result")).toContainText("0.1 TKN");
 });
 
 test("cross-chain transfer prepays Axelar destination gas", async ({ page }) => {
@@ -184,7 +184,7 @@ test("cross-chain transfer without gas prepayment skips the gas call", async ({ 
 async function gotoModularDashboard(page: Page): Promise<void> {
   const { modular } = loadDeployment();
   await page.addInitScript((core) => {
-    sessionStorage.setItem("goatcoin.session-deployment.31337", core);
+    sessionStorage.setItem("modular-token.session-deployment.31337", core);
   }, modular.core);
   await page.goto("/");
 }
@@ -194,7 +194,7 @@ test("modular dashboard shows authority status and authority-gated admin", async
   await gotoModularDashboard(page);
   await page.getByRole("button", { name: "Connect wallet" }).click();
 
-  await expect(page.locator("#token-name")).toHaveText("GoatCoin");
+  await expect(page.locator("#token-name")).toHaveText("Token");
   await expect(page.locator("#owner-label")).toHaveText("Authority module");
   await expect(page.locator("#owner-status")).toContainText("owned by");
   await expect(page.locator("#owner-status")).toContainText("bridge");

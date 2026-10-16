@@ -90,7 +90,7 @@ CreateX (`0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed`) guards caller-supplied "r
 <https://github.com/pcaversaccio/createx/blob/master/src/CreateX.sol> —
 but its `computeCreate2Address` does **not** apply that guard, so it returns a different address
 than `deployCreate2` actually deploys to. Verified empirically: `ContractCreation` event salt
-`0x21c8160f…` equals `keccak256(keccak256("goatcoin"))`. `script/Deploy.s.sol` therefore computes
+`0x83d210f3…` equals `keccak256(keccak256("token"))`. `script/Deploy.s.sol` therefore computes
 predicted addresses locally with the guarded-salt formula, and `test/CreateX.fork.t.sol` pins the
 behavior as a fork regression test.
 

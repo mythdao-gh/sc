@@ -2,6 +2,19 @@
 
 This repository contains the `Token` smart contract and a small wallet-connected UI built with TypeScript, Vite, and vanilla HTML/CSS.
 
+Everything here is generic, unbranded infrastructure: the contracts, deployment scripts, salts, and UI defaults use neutral names (`Token`/`TKN`) so anyone can clone, fork, and remake it. **GoatCoin** is the pilot deployment of this stack — the same code with `TOKEN_NAME=GoatCoin TOKEN_SYMBOL=GOAT` (browser: `?name=GoatCoin&symbol=GOAT&salt=goatcoin`) — demonstrating modular, permissionless, near-zero-cost token infrastructure in production.
+
+## The pilot: GoatCoin
+
+The defaults in this repo deploy a neutral demo token. The pilot deployment applies its own brand on top:
+
+```sh
+TOKEN_NAME=GoatCoin TOKEN_SYMBOL=GOAT ./deploy.sh <deployer address>
+TOKEN_NAME=GoatCoin TOKEN_SYMBOL=GOAT PROFILE=full forge script script/DeployModular.s.sol --broadcast --rpc-url <rpc>
+```
+
+Token name, symbol, and salt are deployment parameters, not code: every project gets the same audited contracts, the same shared authority/bridge/adapter modules, and its own deterministic core address derived from its own parameters. Fork it, rename it, ship it.
+
 ## Smart contract
 
 The Foundry project contains the contract in [`src/Token.sol`](src/Token.sol). Use the existing Foundry commands to build and test it:
@@ -131,3 +144,7 @@ npm run test:e2e
 ```
 
 The suite starts Anvil, deploys `Token`, serves the Vite app with the local address, injects two EIP-6963 test wallets, and verifies reads, owner gating, transfers, cross-chain gas prepayment, and a browser-wallet deployment whose runtime bytecode matches both the Forge artifact and the Forge-style Anvil deployment. The TypeScript CreateX prediction is also checked against the known Forge deployment address with `npm run test:unit`. `npm run dev` and `npm run build` run `forge build` first and generate the browser verification asset.
+
+## License
+
+This project is dedicated to the public domain and triple-licensed under [CC0 1.0](LICENSE.CC0), [the Unlicense](LICENSE.UNLICENSE), and [WTFPL v2](LICENSE.WTFPL) — use it under whichever you prefer (see [LICENSE](LICENSE)). Copy it, fork it, rebrand it, ship it: no permission needed, no attribution required. Third-party dependencies (e.g. OpenZeppelin contracts under `lib/`) keep their own licenses.

@@ -11,9 +11,9 @@ import {
 export const CREATEX_ADDRESS: Address = "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed";
 
 /** Default values match script/Deploy.s.sol and the original dashboard deployment. */
-export const DEFAULT_TOKEN_SALT = "goatcoin";
-export const DEFAULT_TOKEN_NAME = "GoatCoin";
-export const DEFAULT_TOKEN_SYMBOL = "GOAT";
+export const DEFAULT_TOKEN_SALT = "token";
+export const DEFAULT_TOKEN_NAME = "Token";
+export const DEFAULT_TOKEN_SYMBOL = "TKN";
 
 export function saltFromText(value: string): Hex {
   const trimmed = value.trim();
@@ -28,11 +28,11 @@ export function saltFromText(value: string): Hex {
 export const DEPLOY_SALT: Hex = saltFromText(DEFAULT_TOKEN_SALT);
 
 /** Salts for the modular topology; shared with script/DeployModular.s.sol. */
-export const MODULAR_CORE_SALT: Hex = saltFromText("goatcoin-modular-core");
-export const AUTHORITY_SALT: Hex = saltFromText("goatcoin-authority");
-export const NULL_AUTHORITY_SALT: Hex = saltFromText("goatcoin-null-authority");
-export const BRIDGE_SALT: Hex = saltFromText("goatcoin-bridge");
-export const ADAPTER_SALT: Hex = saltFromText("goatcoin-axelar-adapter");
+export const MODULAR_CORE_SALT: Hex = saltFromText("modular-core");
+export const AUTHORITY_SALT: Hex = saltFromText("modular-authority");
+export const NULL_AUTHORITY_SALT: Hex = saltFromText("modular-null-authority");
+export const BRIDGE_SALT: Hex = saltFromText("modular-bridge");
+export const ADAPTER_SALT: Hex = saltFromText("modular-axelar-adapter");
 
 export type DeploymentUrlConfig = {
   salt: string;

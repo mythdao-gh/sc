@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.13;
 
 import {Script} from "forge-std/Script.sol";
@@ -28,8 +28,8 @@ interface ICreateX {
 contract DeployScript is Script {
     // CreateX is deployed at the same address on all chains
     ICreateX constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
-    bytes32 constant SALT = keccak256("goatcoin");
-    bytes32 constant ADAPTER_SALT = keccak256("goatcoin-axelar-adapter");
+    bytes32 constant SALT = keccak256("token");
+    bytes32 constant ADAPTER_SALT = keccak256("modular-axelar-adapter");
 
     struct ChainConfig {
         uint256 chainId;
@@ -121,9 +121,15 @@ contract DeployScript is Script {
 
         vm.startBroadcast(deployer);
 
-        Token goatcoin = Token(
+        Token token = Token(
             deployCreate2Once(
-                SALT, abi.encodePacked(type(Token).creationCode, abi.encode(deployer, "GoatCoin", "GOAT"))
+                SALT,
+                abi.encodePacked(
+                    type(Token).creationCode,
+                    abi.encode(
+                        deployer, vm.envOr("TOKEN_NAME", string("Token")), vm.envOr("TOKEN_SYMBOL", string("TKN"))
+                    )
+                )
             )
         );
         AxelarGatewayAdapter adapter =
@@ -149,19 +155,19 @@ contract DeployScript is Script {
             // Link the token to its counterpart through the adapter. Skip when the link
             // already points at this adapter so reuse runs stay cheap.
             bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
-            try goatcoin.getLink(chainOnly) returns (address gateway, bytes memory) {
-                if (gateway != address(adapter)) goatcoin.addChain(address(adapter), remote.chainId);
+            try token.getLink(chainOnly) returns (address gateway, bytes memory) {
+                if (gateway != address(adapter)) token.addChain(address(adapter), remote.chainId);
             } catch {
-                goatcoin.addChain(address(adapter), remote.chainId);
+                token.addChain(address(adapter), remote.chainId);
             }
         }
 
         // Margins accumulate by design; only set them on a fresh token.
-        if (goatcoin.margin(local.weth) == 0) goatcoin.addMargin(IERC20(local.weth), 3);
-        if (goatcoin.margin(local.usdc) == 0) goatcoin.addMargin(IERC20(local.usdc), 2);
+        if (token.margin(local.weth) == 0) token.addMargin(IERC20(local.weth), 3);
+        if (token.margin(local.usdc) == 0) token.addMargin(IERC20(local.usdc), 2);
 
         vm.stopBroadcast();
-        console.log("token:", address(goatcoin));
+        console.log("token:", address(token));
         console.log("adapter:", address(adapter));
     }
 }

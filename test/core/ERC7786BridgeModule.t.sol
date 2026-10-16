@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
@@ -20,7 +20,7 @@ contract ERC7786BridgeModuleTest is Test {
     MockGateway internal gateway;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(), address(this), "Token", "TKN");
         bridge = new ERC7786BridgeModule(address(this), new CrosschainLinked.Link[](0));
         gateway = new MockGateway();
         token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
 import {Script} from "forge-std/Script.sol";
@@ -27,11 +27,11 @@ interface ICreateX {
 contract DeployModularScript is Script {
     ICreateX constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
 
-    bytes32 constant CORE_SALT = keccak256("goatcoin-modular-core");
-    bytes32 constant AUTHORITY_SALT = keccak256("goatcoin-authority");
-    bytes32 constant NULL_AUTHORITY_SALT = keccak256("goatcoin-null-authority");
-    bytes32 constant BRIDGE_SALT = keccak256("goatcoin-bridge");
-    bytes32 constant ADAPTER_SALT = keccak256("goatcoin-axelar-adapter");
+    bytes32 constant CORE_SALT = keccak256("modular-core");
+    bytes32 constant AUTHORITY_SALT = keccak256("modular-authority");
+    bytes32 constant NULL_AUTHORITY_SALT = keccak256("modular-null-authority");
+    bytes32 constant BRIDGE_SALT = keccak256("modular-bridge");
+    bytes32 constant ADAPTER_SALT = keccak256("modular-axelar-adapter");
 
     struct ChainConfig {
         uint256 chainId;
@@ -143,8 +143,8 @@ contract DeployModularScript is Script {
         bool infraOnly = keccak256(bytes(profile)) == keccak256("infra");
         bool finalize = vm.envOr("FINALIZE", false);
         bool renounce = vm.envOr("RENOUNCE", false);
-        string memory name = vm.envOr("TOKEN_NAME", string("GoatCoin"));
-        string memory symbol = vm.envOr("TOKEN_SYMBOL", string("GOAT"));
+        string memory name = vm.envOr("TOKEN_NAME", string("Token"));
+        string memory symbol = vm.envOr("TOKEN_SYMBOL", string("TKN"));
 
         ChainConfig memory local = currentChain();
         ChainConfig[] memory all = chains();
