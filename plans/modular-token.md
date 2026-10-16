@@ -180,3 +180,31 @@
 - 2026-10-15 — v1.3 — Phase 3 landed with an approved design change: ownership became the `IAuthorityModule` seam (owned, governance, or null adapters) instead of `Ownable` renunciation.
 - 2026-10-15 — v1.4 — Phase 4 landed: ERC-7786 bridge module with local replay guard, authority-gated links, and net-outstanding mint cap; the fork-parity test passed once fork RPC access recovered.
 - 2026-10-15 — v1.5 — Phase 5 landed: `script/DeployModular.s.sol` with deterministic salts (fork-verified), browser build assets and unit-tested address predictions, dashboard topology detection with authority gating and bridge discovery, module-aware routing, and e2e coverage of both topologies (10/10 Playwright specs). `NullAuthority` gained an `isNullAuthority()` marker for honest permissionless labeling.
+- 2026-10-15 — v1.6 — Durable gas estimator (`estimate-gas.sh`) measures fresh, reuse, handoff, minimal, and shared-adapter deployments on all four chains; report committed at `research/deploy-gas-costs.md` with `public/deploy-gas.json` for the dashboard.
+
+## Phase 6 — Unbound modules (multi-tenant sharing)
+
+Approved direction: modules must be reusable across cores. The module loses its per-core
+binding; the core becomes a parameter.
+
+**Design decisions** (settled here, not reopened in tasks):
+
+1. **Authority**: `IAuthorityModule.isAuthorized(core, caller, selector)` adds the core
+   parameter. `OwnedAuthority` keeps `ownerOf[core]`; a core claims its owner slot in its
+   constructor via `claim(owner)` (first write wins, keyed by `msg.sender`, so deterministic
+   addresses cannot be front-run). `NullAuthority` unchanged in behavior.
+2. **Bridge**: the bridge drops its immutable core. Sends name the core explicitly
+   (`crosschainTransfer(core, to, amount)`); receives carry the core inside the payload
+   (`…, amount, core`). Dispatch validation stays with the core's own module registry —
+   the bridge keeps no per-core registry at all. Bridge links become bridge-operator
+   config (the bridge gets its own operator), since tenants share them.
+3. **Positions**: `IPositionModule` becomes core/asset-explicit:
+   `totalAssets(core, asset)`, `deposit(asset, assets)`, `withdraw(asset, assets, receiver)`.
+   The shared EIP-4626 module holds `(core, asset) → vault + shares`; vault binding is set
+   by the core's authority through the module. The core's per-asset module registration is
+   unchanged.
+4. **Timing**: landed only after the bound-module gas baseline is measured and committed,
+   so the savings from sharing are quantified against a committed baseline.
+
+**Phases**: 6a authority unbind, 6b bridge unbind, 6c position unbind, 6d deploy/estimator/UI
+refresh. Each commits separately.

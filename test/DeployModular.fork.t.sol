@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {DeployModularScript} from "../script/DeployModular.s.sol";
 
 interface ICreateXDeploy {
@@ -38,6 +39,45 @@ contract DeployModularForkTest is Test, DeployModularScript {
         assertEq(coreView.balanceOf(DEPLOYER), coreView.totalSupply());
         assertEq(coreView.name(), "GoatCoin");
     }
+
+    /// @notice A second deployer can reuse the canonical Axelar adapter: the override
+    /// deploys only authority + core + bridge and never touches adapter registration.
+    function test_fork_sharedAdapterReuse() public {
+        address second = address(0xCAFE);
+        vm.deal(DEPLOYER, 100 ether);
+        vm.deal(second, 100 ether);
+        vm.setEnv("FINALIZE", "false");
+        vm.setEnv("RENOUNCE", "false");
+
+        vm.setEnv("DEPLOYER", vm.toString(DEPLOYER));
+        run();
+        address canonicalAdapter = adapterAddressFor(currentChain(), DEPLOYER);
+        assertGt(canonicalAdapter.code.length, 0, "canonical adapter not deployed");
+
+        vm.setEnv("DEPLOYER", vm.toString(second));
+        vm.setEnv("TOKEN_NAME", "CopyCoin");
+        vm.setEnv("TOKEN_SYMBOL", "COPY");
+        vm.setEnv("ADAPTER_ADDRESS", vm.toString(canonicalAdapter));
+        run();
+
+        // The second deployer's authority, core, and bridge exist; no second adapter.
+        address authorityB = create2Address(AUTHORITY_SALT, authorityInitCode(second));
+        address coreB = create2Address(CORE_SALT, coreInitCode(authorityB, second, "CopyCoin", "COPY"));
+        address bridgeB = create2Address(BRIDGE_SALT, bridgeInitCode(coreB));
+        assertGt(authorityB.code.length, 0);
+        assertGt(coreB.code.length, 0);
+        assertGt(bridgeB.code.length, 0);
+        address adapterB = adapterAddressFor(currentChain(), second);
+        assertEq(adapterB.code.length, 0, "override must not deploy a second adapter");
+
+        // The new bridge links to the shared canonical adapter for remote chains.
+        (address gateway,) = BridgeView(bridgeB).getLink(InteroperableAddress.formatEvmV1(10));
+        assertEq(gateway, canonicalAdapter);
+    }
+}
+
+interface BridgeView {
+    function getLink(bytes memory chain) external view returns (address gateway, bytes memory counterpart);
 }
 
 interface ModularTokenCoreView {

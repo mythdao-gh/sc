@@ -134,6 +134,7 @@ contract DeployModularScript is Script {
         address deployer = vm.envAddress("DEPLOYER");
         string memory profile = vm.envOr("PROFILE", string("full"));
         bool minimal = keccak256(bytes(profile)) == keccak256("minimal");
+        bool adapterOnly = keccak256(bytes(profile)) == keccak256("adapter");
         bool finalize = vm.envOr("FINALIZE", false);
         bool renounce = vm.envOr("RENOUNCE", false);
         string memory name = vm.envOr("TOKEN_NAME", string("GoatCoin"));
@@ -144,6 +145,37 @@ contract DeployModularScript is Script {
 
         vm.startBroadcast(deployer);
 
+        if (adapterOnly) {
+            // Bootstrap only the shared Axelar adapter: canonical address plus the global
+            // chain-equivalence and remote-gateway registrations. Other projects reuse it
+            // via ADAPTER_ADDRESS without paying for deployment or registration again.
+            AxelarGatewayAdapter sharedAdapter =
+                AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+            for (uint256 i = 0; i < all.length; ++i) {
+                ChainConfig memory remote = all[i];
+                if (remote.chainId == block.chainid) continue;
+                try sharedAdapter.getAxelarChain(InteroperableAddress.formatEvmV1(remote.chainId)) returns (
+                    string memory
+                ) {}
+                catch {
+                    sharedAdapter.registerChainEquivalence(
+                        InteroperableAddress.formatEvmV1(remote.chainId), remote.axelarId
+                    );
+                }
+                try sharedAdapter.getRemoteGateway(InteroperableAddress.formatEvmV1(remote.chainId)) returns (
+                    bytes memory
+                ) {}
+                catch {
+                    sharedAdapter.registerRemoteGateway(
+                        InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
+                    );
+                }
+            }
+            vm.stopBroadcast();
+            console.log("adapter:", address(sharedAdapter));
+            return;
+        }
+
         address authority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode(deployer));
         address nullAuthority = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
         ModularTokenCore core =
@@ -151,10 +183,15 @@ contract DeployModularScript is Script {
 
         ERC7786BridgeModule bridge;
         AxelarGatewayAdapter adapter;
+        // ADAPTER_ADDRESS reuses an existing canonical Axelar adapter (the ERC-7786
+        // gateway is token-agnostic shared infrastructure): skips its deployment and
+        // one-time equivalence/gateway registrations, and only links the new bridge.
+        address adapterOverride = vm.envOr("ADAPTER_ADDRESS", address(0));
         if (!minimal) {
             bridge = ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(address(core))));
-            adapter =
-                AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+            adapter = adapterOverride != address(0)
+                ? AxelarGatewayAdapter(adapterOverride)
+                : AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
 
             if (core.moduleCapabilities(address(bridge)) == 0) {
                 core.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
@@ -164,15 +201,23 @@ contract DeployModularScript is Script {
                 ChainConfig memory remote = all[i];
                 if (remote.chainId == block.chainid) continue;
 
-                try adapter.getAxelarChain(InteroperableAddress.formatEvmV1(remote.chainId)) returns (string memory) {}
-                catch {
-                    adapter.registerChainEquivalence(InteroperableAddress.formatEvmV1(remote.chainId), remote.axelarId);
-                }
-                try adapter.getRemoteGateway(InteroperableAddress.formatEvmV1(remote.chainId)) returns (bytes memory) {}
-                catch {
-                    adapter.registerRemoteGateway(
-                        InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
-                    );
+                if (adapterOverride == address(0)) {
+                    try adapter.getAxelarChain(InteroperableAddress.formatEvmV1(remote.chainId)) returns (
+                        string memory
+                    ) {}
+                    catch {
+                        adapter.registerChainEquivalence(
+                            InteroperableAddress.formatEvmV1(remote.chainId), remote.axelarId
+                        );
+                    }
+                    try adapter.getRemoteGateway(InteroperableAddress.formatEvmV1(remote.chainId)) returns (
+                        bytes memory
+                    ) {}
+                    catch {
+                        adapter.registerRemoteGateway(
+                            InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
+                        );
+                    }
                 }
                 // Skip when the link already points at this adapter so reuse runs stay cheap.
                 bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);

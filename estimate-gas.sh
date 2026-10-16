@@ -9,6 +9,8 @@
 #   modular reuse     the same script again (registration-only)
 #   modular handoff   FINALIZE=1 RENOUNCE=1 (the permissionless handoff cost)
 #   modular minimal   PROFILE=minimal on an untouched fork
+#   modular shared    a SECOND deployer's core + authority + bridge, sharing the
+#                     canonical Axelar adapter (ADAPTER_ADDRESS) — module-level reuse
 #
 # After the handoff, a permissionless deployment can be REUSED by anyone at zero
 # deployment cost; the "permissionless reuse" saving equals the full fresh cost.
@@ -21,9 +23,11 @@
 #   CHAINS_FILTER   comma-separated chain names to measure (default: all four)
 set -uo pipefail
 
-# Anvil default account #0 (public, well-known, funded on every anvil fork).
+# Anvil default accounts #0 and #1 (public, well-known, funded on every anvil fork).
 DEPLOYER=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 DEPLOYER_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+DEPLOYER2=0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+DEPLOYER2_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
 PORT=8545
 SAVE="${SAVE:-research/deploy-gas-costs.md}"
 JSON="${JSON:-public/deploy-gas.json}"
@@ -116,8 +120,8 @@ run_with_timeout() {
 # The deploy scripts are idempotent, so a retried attempt only broadcasts the
 # transactions that have not landed yet; per-attempt receipt sets are disjoint.
 run_script() {
-  local label=$1 script_path=$2 chain_id=$3
-  shift 3
+  local label=$1 script_path=$2 chain_id=$3 key=$4
+  shift 4
   local receipts="broadcast/$(basename "$script_path")/$chain_id/run-latest.json"
   local attempt exit_code=1 total_gas=0 total_cost=0
   # Recovery baseline: blocks mined before this scenario must never be counted.
@@ -125,10 +129,10 @@ run_script() {
   start_block=$(cast block-number --rpc-url "http://127.0.0.1:$PORT" 2>/dev/null || echo 0)
   for attempt in 1 2 3 4; do
     # A wedged fork can hang receipt polling forever; cap each attempt at 15 minutes.
-    run_with_timeout 900 env DEPLOYER="$DEPLOYER" "$@" forge script "$script_path" \
+    run_with_timeout 900 env DEPLOYER="$DEPLOYER" PRIVATE_KEY="$key" "$@" forge script "$script_path" \
       --rpc-url "http://127.0.0.1:$PORT" \
       --broadcast \
-      --private-key "$DEPLOYER_KEY" \
+      --private-key "$key" \
       >"/tmp/estimate-$label.log" 2>&1
     exit_code=$?
 
@@ -196,8 +200,8 @@ REPORT_DATE=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
   echo "Measured: $REPORT_DATE — exact gas from broadcast receipts on fresh anvil forks."
   [[ -n "$ETH_PRICE_USD" ]] && echo "ETH price: \$${ETH_PRICE_USD}"
   echo
-  echo "| chain | legacy fresh | legacy reuse | modular fresh | modular reuse | handoff | minimal fresh |"
-  echo "|---|---|---|---|---|---|---|"
+  echo "| chain | legacy fresh | legacy reuse | modular fresh | modular reuse | handoff | minimal fresh | shared adapter |"
+  echo "|---|---|---|---|---|---|---|---|"
 } | tee "$SAVE"
 
 json_entries=()
@@ -209,20 +213,34 @@ for cfg in "${CHAINS[@]}"; do
 
   # --- legacy: fresh + reuse on one fork ---
   start_fork "$url" "$id" || { echo "$name: fork failed" >&2; continue; }
-  read -r legacy_gas legacy_cost < <(run_script "$name-legacy" "script/Deploy.s.sol" "$id") || true
-  read -r legacy_reuse_gas legacy_reuse_cost < <(run_script "$name-legacy-reuse" "script/Deploy.s.sol" "$id") || true
+  read -r legacy_gas legacy_cost < <(run_script "$name-legacy" "script/Deploy.s.sol" "$id" "$DEPLOYER_KEY") || true
+  read -r legacy_reuse_gas legacy_reuse_cost < <(run_script "$name-legacy-reuse" "script/Deploy.s.sol" "$id" "$DEPLOYER_KEY") || true
   stop_fork
 
-  # --- modular full: fresh + reuse + handoff on one fork ---
+  # --- modular full: fresh + reuse + shared-adapter + handoff on one fork ---
   start_fork "$url" "$id" || { echo "$name: fork failed" >&2; continue; }
-  read -r modular_gas modular_cost < <(run_script "$name-modular" "script/DeployModular.s.sol" "$id") || true
-  read -r modular_reuse_gas modular_reuse_cost < <(run_script "$name-modular-reuse" "script/DeployModular.s.sol" "$id") || true
-  read -r handoff_gas handoff_cost < <(run_script "$name-handoff" "script/DeployModular.s.sol" "$id" FINALIZE=1 RENOUNCE=1) || true
+  read -r modular_gas modular_cost < <(run_script "$name-modular" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY") || true
+  read -r modular_reuse_gas modular_reuse_cost < <(run_script "$name-modular-reuse" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY") || true
+
+  read -r handoff_gas handoff_cost < <(run_script "$name-handoff" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" FINALIZE=1 RENOUNCE=1) || true
+  stop_fork
+
+  # --- shared adapter: a second deployer on a fresh fork bootstraps only the canonical
+  # adapter, then deploys authority + core + bridge against it. A separate fork avoids
+  # the forked-state cache edges that reused forks hit when deploying new accounts.
+  start_fork "$url" "$id" || { echo "$name: fork failed" >&2; continue; }
+  run_script "$name-adapter" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" PROFILE=adapter >/dev/null || true
+  shared_adapter=$(grep -oE "adapter: 0x[0-9a-fA-F]{40}" "/tmp/estimate-$name-adapter.log" 2>/dev/null | tail -1 | cut -d' ' -f2)
+  shared_gas=0; shared_cost=0
+  if [[ -n "$shared_adapter" ]]; then
+    read -r shared_gas shared_cost < <(run_script "$name-shared" "script/DeployModular.s.sol" "$id" "$DEPLOYER2_KEY" \
+      DEPLOYER="$DEPLOYER2" TOKEN_NAME=CopyCoin TOKEN_SYMBOL=COPY ADAPTER_ADDRESS="$shared_adapter") || true
+  fi
   stop_fork
 
   # --- modular minimal: fresh fork ---
   start_fork "$url" "$id" || { echo "$name: fork failed" >&2; continue; }
-  read -r minimal_gas minimal_cost < <(run_script "$name-minimal" "script/DeployModular.s.sol" "$id" PROFILE=minimal) || true
+  read -r minimal_gas minimal_cost < <(run_script "$name-minimal" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" PROFILE=minimal) || true
   stop_fork
 
   legacy_native=$(native "${legacy_cost:-0}")
@@ -234,16 +252,20 @@ for cfg in "${CHAINS[@]}"; do
   saving_native=$(echo "${modular_cost:-0} - ${modular_reuse_cost:-0}" | bc -l)
   saving_native=$(native "$(printf '%.0f' "$saving_native")")
 
-  cell() { printf '%s gas · %.6f' "$1" "$2"; }
-  echo "| $name | $(cell "${legacy_gas:-0}" "$legacy_native") | $(cell "${legacy_reuse_gas:-0}" "$legacy_reuse_native") | $(cell "${modular_gas:-0}" "$modular_native") | $(cell "${modular_reuse_gas:-0}" "$modular_reuse_native") | $(cell "${handoff_gas:-0}" "$handoff_native") | $(cell "${minimal_gas:-0}" "$minimal_native") |" | tee -a "$SAVE"
+  shared_native=$(native "${shared_cost:-0}")
+  cell() { printf '%s gas · %.6f ETH (%s)' "$1" "$2" "$(usd "$2")"; }
+  echo "| $name | $(cell "${legacy_gas:-0}" "$legacy_native") | $(cell "${legacy_reuse_gas:-0}" "$legacy_reuse_native") | $(cell "${modular_gas:-0}" "$modular_native") | $(cell "${modular_reuse_gas:-0}" "$modular_reuse_native") | $(cell "${handoff_gas:-0}" "$handoff_native") | $(cell "${minimal_gas:-0}" "$minimal_native") | $(cell "${shared_gas:-0}" "$shared_native") |" | tee -a "$SAVE"
 
-  json_entries+=("{\"name\":\"$name\",\"chainId\":$id,\"legacy\":{\"fresh\":{\"gas\":${legacy_gas:-0},\"native\":\"$legacy_native\"},\"reuse\":{\"gas\":${legacy_reuse_gas:-0},\"native\":\"$legacy_reuse_native\"}},\"modular\":{\"fresh\":{\"gas\":${modular_gas:-0},\"native\":\"$modular_native\"},\"reuse\":{\"gas\":${modular_reuse_gas:-0},\"native\":\"$modular_reuse_native\"},\"handoff\":{\"gas\":${handoff_gas:-0},\"native\":\"$handoff_native\"},\"minimal\":{\"fresh\":{\"gas\":${minimal_gas:-0},\"native\":\"$minimal_native\"}}}}")
+  usd_of() { [[ -n "$ETH_PRICE_USD" ]] && printf '%.2f' "$(echo "${1:-0} * $ETH_PRICE_USD" | bc -l)" || echo "0"; }
+  json_entries+=("{\"name\":\"$name\",\"chainId\":$id,\"legacy\":{\"fresh\":{\"gas\":${legacy_gas:-0},\"native\":\"$legacy_native\",\"usd\":\"$(usd_of "$legacy_native")\"},\"reuse\":{\"gas\":${legacy_reuse_gas:-0},\"native\":\"$legacy_reuse_native\",\"usd\":\"$(usd_of "$legacy_reuse_native")\"}},\"modular\":{\"fresh\":{\"gas\":${modular_gas:-0},\"native\":\"$modular_native\",\"usd\":\"$(usd_of "$modular_native")\"},\"reuse\":{\"gas\":${modular_reuse_gas:-0},\"native\":\"$modular_reuse_native\",\"usd\":\"$(usd_of "$modular_reuse_native")\"},\"handoff\":{\"gas\":${handoff_gas:-0},\"native\":\"$handoff_native\",\"usd\":\"$(usd_of "$handoff_native")\"},\"minimal\":{\"fresh\":{\"gas\":${minimal_gas:-0},\"native\":\"$minimal_native\",\"usd\":\"$(usd_of "$minimal_native")\"}},\"sharedAdapter\":{\"gas\":${shared_gas:-0},\"native\":\"$shared_native\",\"usd\":\"$(usd_of "$shared_native")\"}}}")
 done
 
 {
   echo
-  echo "Each cell is gas used · native cost (ETH on all four chains) at the fork's gas price."
+  echo "Each cell is gas used · native cost (ETH on all four chains) · USD at the measured ETH price."
   echo "\"reuse\" re-runs the same script where the topology already exists: zero transactions remain."
+  echo "\"shared adapter\" is a second deployer's authority + core + bridge reusing the canonical"
+  echo "Axelar adapter (ADAPTER_ADDRESS): it skips the adapter deploy and its one-time registrations."
   echo "\"handoff\" is the one-time FINALIZE+RENOUNCE cost that makes the deployment permissionless."
   echo "After the handoff, permissionless reuse costs 0 deployment gas — the saving equals the"
   echo "entire fresh-deploy cost for every subsequent user of the same deployment."
