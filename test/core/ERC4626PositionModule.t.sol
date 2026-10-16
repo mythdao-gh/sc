@@ -24,33 +24,35 @@ contract ERC4626PositionModuleTest is Test {
         );
         underlying = new MockUnderlying();
         vault = new MockERC4626Vault(underlying);
-        position = new ERC4626PositionModule();
+        // Per-asset shared module: asset + vault are immutable at construction.
+        position = new ERC4626PositionModule(underlying, vault);
         token.registerPositionModule(underlying, position);
-        position.setVault(address(token), underlying, vault);
         token.addMargin(underlying, 3);
     }
 
-    function test_setVaultRequiresCoreAuthority() public {
-        vm.prank(ALICE);
-        vm.expectRevert();
-        position.setVault(address(token), underlying, vault);
+    function test_constructorRejectsZeroAddresses() public {
+        vm.expectRevert(ERC4626PositionModule.InvalidAddress.selector);
+        new ERC4626PositionModule(IERC20(address(0)), vault);
+        vm.expectRevert(ERC4626PositionModule.InvalidAddress.selector);
+        new ERC4626PositionModule(underlying, IERC4626(address(0)));
     }
 
-    function test_setVaultRejectsRebind() public {
+    function test_constructorRejectsVaultAssetMismatch() public {
+        MockERC4626Vault otherVault = new MockERC4626Vault(new MockUnderlying());
         vm.expectRevert();
-        position.setVault(address(token), underlying, vault);
+        new ERC4626PositionModule(underlying, otherVault);
     }
 
-    function test_setVaultRejectsAssetMismatch() public {
+    function test_registerRejectsAssetMismatch() public {
         MockUnderlying other = new MockUnderlying();
-        MockERC4626Vault otherVault = new MockERC4626Vault(other);
         vm.expectRevert();
-        position.setVault(address(token), underlying, otherVault);
+        token.registerPositionModule(other, position);
     }
 
-    function test_unboundPositionReadsZero() public {
+    function test_foreignAssetCallsRevert() public {
         MockUnderlying other = new MockUnderlying();
-        assertEq(position.totalAssets(address(token), other), 0);
+        vm.expectRevert();
+        position.totalAssets(address(token), other);
     }
 
     function test_allocateDepositsIntoVault() public {
@@ -67,8 +69,6 @@ contract ERC4626PositionModuleTest is Test {
             new ModularTokenCore(new OwnedAuthority(), abi.encode(ALICE), ALICE, "Other", "OTHR", address(0));
         vm.prank(ALICE);
         other.registerPositionModule(underlying, position);
-        vm.prank(ALICE);
-        position.setVault(address(other), underlying, vault);
 
         underlying.mint(address(token), 10 ether);
         underlying.mint(address(other), 20 ether);

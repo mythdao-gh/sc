@@ -143,11 +143,19 @@ contract ModularTokenAuthorityTest is Test {
         token.registerPositionModule(underlying, position);
         underlying.mint(address(token), 1 ether);
         token.allocate(underlying, 1 ether);
-        position.setYield(address(token), 2 ether);
-        position.setLoss(address(token), 2 ether); // exactly cancels; still healthy
-        position.setYield(address(token), 0); // now the recorded loss exceeds the position
-        vm.expectRevert();
+        // A position module that can answer its health check finalizes fine.
+        position.setYield(2 ether);
         token.finalizeModuleSet();
+
+        // A broken module (totalAssets reverts) cannot be locked in.
+        ModularTokenCore sick = new ModularTokenCore(
+            new OwnedAuthority(), abi.encode(address(this)), address(this), "Sick", "SICK", address(0)
+        );
+        MockPositionModule broken = new MockPositionModule(underlying);
+        sick.registerPositionModule(underlying, broken);
+        broken.setBroken(true);
+        vm.expectRevert();
+        sick.finalizeModuleSet();
     }
 
     function test_marginStaysTunableAfterFinalize() public {

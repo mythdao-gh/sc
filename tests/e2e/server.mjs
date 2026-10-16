@@ -79,15 +79,12 @@ async function deployModularProfile(walletClient, publicClient, account) {
   // ERC-4626 reserve position for the managed-asset withdrawal path.
   const underlying = await deployArtifact(walletClient, publicClient, loadArtifact("MockUnderlying"));
   const vault = await deployArtifact(walletClient, publicClient, loadArtifact("MockERC4626Vault"), [underlying]);
+  // Per-asset shared position module: the vault binding is immutable at construction.
   const position = await deployArtifact(
-    walletClient, publicClient, loadArtifact("ERC4626PositionModule"),
+    walletClient, publicClient, loadArtifact("ERC4626PositionModule"), [underlying, vault],
   );
   await sendAndWait(walletClient, publicClient, {
     address: core, abi: coreArtifact.abi, functionName: "registerPositionModule", args: [underlying, position],
-  });
-  const positionArtifact = loadArtifact("ERC4626PositionModule");
-  await sendAndWait(walletClient, publicClient, {
-    address: position, abi: positionArtifact.abi, functionName: "setVault", args: [core, underlying, vault],
   });
   await sendAndWait(walletClient, publicClient, {
     address: core, abi: coreArtifact.abi, functionName: "addMargin", args: [underlying, 3n],

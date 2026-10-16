@@ -70,9 +70,9 @@ contract ModularTokenCoreTest is Test {
         token.registerPositionModule(underlying, position);
         underlying.mint(address(token), 10 ether);
         token.allocate(underlying, 4 ether);
-        position.setYield(address(token), 1 ether);
+        position.setYield(1 ether);
         assertEq(token.managedAssets(underlying), 11 ether);
-        position.setLoss(address(token), 2 ether);
+        position.setLoss(2 ether);
         assertEq(token.managedAssets(underlying), 9 ether);
     }
 

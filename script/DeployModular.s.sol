@@ -131,6 +131,22 @@ contract DeployModularScript is Script {
         return create2Address(ADAPTER_SALT, adapterInitCode(cfg.axelarGateway, owner));
     }
 
+    function _registerPosition(ModularTokenCore core, IERC20 asset, IERC4626 vault_, string memory overrideEnv)
+        internal
+    {
+        if (address(core.positionModule(asset)) != address(0)) return;
+        address override_ = vm.envOr(overrideEnv, address(0));
+        ERC4626PositionModule positions = override_ != address(0)
+            ? ERC4626PositionModule(override_)
+            : ERC4626PositionModule(
+                deployCreate2Once(
+                    keccak256(abi.encodePacked("modular-position", address(asset))),
+                    abi.encodePacked(type(ERC4626PositionModule).creationCode, abi.encode(asset, vault_))
+                )
+            );
+        core.registerPositionModule(asset, positions);
+    }
+
     function deployCreate2Once(bytes32 salt, bytes memory initCode) internal returns (address addr) {
         addr = create2Address(salt, initCode);
         if (addr.code.length == 0) {
@@ -266,23 +282,16 @@ contract DeployModularScript is Script {
             if (core.margin(IERC20(local.weth)) == 0) core.addMargin(IERC20(local.weth), 3);
             if (core.margin(IERC20(local.usdc)) == 0) core.addMargin(IERC20(local.usdc), 2);
 
-            // Optional EIP-4626 reserve positions. One shared module can vault many cores
-            // and many assets; POSITION_MODULE reuses an existing deployment.
+            // Optional EIP-4626 reserve positions. Modules are per-asset but shared:
+            // one canonical instance per asset vaults for every core, so the per-asset
+            // salt gives every project the same module address for the same vault.
             address wethVault = vm.envOr("WETH_VAULT", address(0));
             address usdcVault = vm.envOr("USDC_VAULT", address(0));
-            if (wethVault != address(0) || usdcVault != address(0)) {
-                address positionOverride = vm.envOr("POSITION_MODULE", address(0));
-                ERC4626PositionModule positions = positionOverride != address(0)
-                    ? ERC4626PositionModule(positionOverride)
-                    : new ERC4626PositionModule();
-                if (wethVault != address(0) && address(core.positionModule(IERC20(local.weth))) == address(0)) {
-                    core.registerPositionModule(IERC20(local.weth), positions);
-                    positions.setVault(address(core), IERC20(local.weth), IERC4626(wethVault));
-                }
-                if (usdcVault != address(0) && address(core.positionModule(IERC20(local.usdc))) == address(0)) {
-                    core.registerPositionModule(IERC20(local.usdc), positions);
-                    positions.setVault(address(core), IERC20(local.usdc), IERC4626(usdcVault));
-                }
+            if (wethVault != address(0)) {
+                _registerPosition(core, IERC20(local.weth), IERC4626(wethVault), "POSITION_MODULE_WETH");
+            }
+            if (usdcVault != address(0)) {
+                _registerPosition(core, IERC20(local.usdc), IERC4626(usdcVault), "POSITION_MODULE_USDC");
             }
         }
 

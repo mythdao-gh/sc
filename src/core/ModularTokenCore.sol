@@ -207,11 +207,13 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         if (capabilities & capability == 0) revert ModuleCapabilityMissing(module, capability);
     }
 
-    /// @dev Multi-tenant modules declare no per-asset binding; the core keeps the
-    ///      asset mapping and the module validates its own vault configuration.
+    /// @dev Position modules are per-asset; the core pins each asset to the module
+    ///      whose declared asset matches.
     function registerPositionModule(IERC20 asset, IPositionModule module) external onlyAuthority {
         if (moduleSetFinalized) revert ModuleSetFrozen();
         if (address(module) == address(0)) revert InvalidAddress();
+        IERC20 moduleAsset = module.asset();
+        if (moduleAsset != asset) revert PositionModuleAssetMismatch(module, address(asset), address(moduleAsset));
         if (moduleCapabilities[address(module)] == 0) {
             _registerModule(address(module), ModuleCapabilities.POSITION_MANAGER);
         } else {

@@ -7,6 +7,9 @@ import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 ///         and many assets: the core identifies itself (msg.sender for state-changing
 ///         calls) and names the asset explicitly.
 interface IPositionModule {
+    /// @dev The single asset this module manages; the core verifies it on registration.
+    function asset() external view returns (IERC20);
+
     /// @dev Realizable value of `core`'s position in `asset`, denominated in the asset.
     function totalAssets(address core, IERC20 asset) external view returns (uint256);
 

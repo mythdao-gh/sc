@@ -96,15 +96,19 @@ contract ModularTokenInvariantHandler is Test {
     }
 
     function actSetYield(uint256 rawAmount) external {
+        // Yield is minted as new underlying held by the module, shared pro-rata.
         uint256 amount = bound(rawAmount, 0, 100 ether);
-        if (amount < position.lossAmount(address(token))) return;
-        position.setYield(address(token), amount);
+        position.setYield(amount);
         ++calls;
     }
 
     function actSetLoss(uint256 rawAmount) external {
-        uint256 amount = bound(rawAmount, 0, 50 ether);
-        try position.setLoss(address(token), amount) {
+        // Loss destroys underlying held by the module, shared pro-rata; never let the
+        // pool hit zero while shares exist (the mock's share math divides by it).
+        uint256 pool = position.totalManaged();
+        if (pool == 0) return;
+        uint256 amount = bound(rawAmount, 0, pool - 1);
+        try position.setLoss(amount) {
             ++calls;
         } catch {}
     }
