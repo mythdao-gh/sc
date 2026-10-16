@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createPublicClient, createWalletClient, encodeAbiParameters, http } from "viem";
+import { createPublicClient, createWalletClient, encodeAbiParameters, encodeFunctionData, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { anvil } from "viem/chains";
 
@@ -54,17 +54,40 @@ async function deployModularProfile(walletClient, publicClient, account) {
   const authority = await deployArtifact(
     walletClient, publicClient, loadArtifact("OwnedAuthority"),
   );
-  const core = await deployArtifact(
+  // Implementation + bootstrap proxy, mirroring the production deploy scripts: the
+  // user-facing core address is the proxy, initialized in its own storage context.
+  const coreImpl = await deployArtifact(
     walletClient, publicClient, loadArtifact("ModularTokenCore"),
     [authority, encodeAbiParameters([{ type: "address" }], [account.address]), account.address, "Token", "TKN", weth],
   );
+  const coreArtifact = loadArtifact("ModularTokenCore");
+  const proxyArtifact = loadArtifact("BootstrapProxy");
+  const core = await deployArtifact(walletClient, publicClient, proxyArtifact, [account.address]);
+  await sendAndWait(walletClient, publicClient, {
+    address: core,
+    abi: proxyArtifact.abi,
+    functionName: "bootstrap",
+    args: [
+      coreImpl,
+      encodeFunctionData({
+        abi: coreArtifact.abi,
+        functionName: "initialize",
+        args: [encodeAbiParameters(
+          [
+            { type: "address" }, { type: "bytes" }, { type: "address" },
+            { type: "string" }, { type: "string" }, { type: "address" },
+          ],
+          [authority, encodeAbiParameters([{ type: "address" }], [account.address]), account.address, "Token", "TKN", weth],
+        )],
+      }),
+    ],
+  });
   const bridge = await deployArtifact(
     walletClient, publicClient, loadArtifact("ERC7786BridgeModule"), [account.address, []],
   );
   const nullAuthority = await deployArtifact(
     walletClient, publicClient, loadArtifact("NullAuthority"),
   );
-  const coreArtifact = loadArtifact("ModularTokenCore");
   const bridgeArtifact = loadArtifact("ERC7786BridgeModule");
 
   // Bridge capability + a mock gateway link for cross-chain routing tests.
@@ -110,7 +133,26 @@ async function deployToken() {
   const publicClient = createPublicClient({ chain: anvil, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account, chain: anvil, transport: http(rpcUrl) });
   const weth = await deployArtifact(walletClient, publicClient, loadArtifact("MockWETH"));
-  const address = await deployArtifact(walletClient, publicClient, artifact, [account.address, "Token", "TKN", weth]);
+  // Implementation + bootstrap proxy, mirroring script/Deploy.s.sol.
+  const impl = await deployArtifact(walletClient, publicClient, artifact, [account.address, "Token", "TKN", weth]);
+  const proxyArtifact = loadArtifact("BootstrapProxy");
+  const address = await deployArtifact(walletClient, publicClient, proxyArtifact, [account.address]);
+  await sendAndWait(walletClient, publicClient, {
+    address,
+    abi: proxyArtifact.abi,
+    functionName: "bootstrap",
+    args: [
+      impl,
+      encodeFunctionData({
+        abi: artifact.abi,
+        functionName: "initialize",
+        args: [encodeAbiParameters(
+          [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
+          [account.address, "Token", "TKN", weth],
+        )],
+      }),
+    ],
+  });
 
   // Wire a mock Axelar adapter + gas service so the UI's cross-chain + gas flow is testable.
   const adapter = await deployArtifact(walletClient, publicClient, loadArtifact("MockAxelar", "MockAxelarAdapter"));

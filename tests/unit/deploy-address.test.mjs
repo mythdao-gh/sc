@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { encodeAbiParameters, concat } from "viem";
 import {
   AUTHORITY_SALT,
+  implSaltFor,
+  predictCreateXCreate3Address,
+  proxySaltFor,
   BRIDGE_SALT,
-  MODULAR_CORE_SALT,
   NULL_AUTHORITY_SALT,
   buildInitCode,
   deploymentConfigFromSearch,
@@ -13,7 +15,6 @@ import {
   saltFromText,
 } from "../../src/deploy.ts";
 import {
-  MODULAR_CORE_CREATION_BYTECODE,
   NULL_AUTHORITY_CREATION_BYTECODE,
   OWNED_AUTHORITY_CREATION_BYTECODE,
   BRIDGE_MODULE_CREATION_BYTECODE,
@@ -26,10 +27,18 @@ const forgeDeployer = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 const MAINNET_WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
 
 test("CreateX address prediction matches the Forge deployment", () => {
+  const proxySalt = proxySaltFor({ salt: "token", name: "Token", symbol: "TKN" }, "token");
   const initCode = buildInitCode(artifact.bytecode.object, forgeDeployer, "Token", "TKN", MAINNET_WETH);
+  // The implementation is CREATE2 at the derived impl salt...
   assert.equal(
-    predictCreateXAddress(initCode).toLowerCase(),
-    "0xf795e44e0b0a785e9746dfa3417055d311ba5410",
+    predictCreateXAddress(initCode, implSaltFor(proxySalt)).toLowerCase(),
+    "0xdfb7c935ba57f7aee0a0bdb044994cd474f28594",
+  );
+  // ...and the user-facing token address is the CREATE3 bootstrap proxy: salt-only,
+  // so it is identical on every chain regardless of per-chain configuration.
+  assert.equal(
+    predictCreateXCreate3Address(proxySalt).toLowerCase(),
+    forkDeployed.legacyProxy.toLowerCase(),
   );
 });
 
@@ -44,9 +53,10 @@ test("deployment identity can be configured from URL parameters", () => {
 // (test/DeployModular.fork.t.sol asserts these match on-chain).
 const forkDeployer = "0x00000000000000000000000000000000deadbeef";
 const forkDeployed = {
+  legacyProxy: "0xF88ff5943857A7279c1581b6201e07774BDe1533",
   authority: "0x68C3E3B5B497c69e24e01Ae21E2D2357490f647A",
   nullAuthority: "0x1d1f8018EFCF80923A3b06f370B55020d2C6f832",
-  core: "0xF6b0fFd9E47f292df701e59d7dda78B325fca09b",
+  core: "0x0f941de8252F62Ad346cC5A4A01f7Dd6AE1e3B5C", // CREATE3 proxy (salt-only)
   bridge: "0x781898Beb958959CFc053Ccc62BEa21c66fd1A64",
 };
 
@@ -60,17 +70,10 @@ test("modular topology predictions match the fork broadcast", () => {
     forkDeployed.nullAuthority.toLowerCase(),
   );
 
-  const coreInit = concat([
-    MODULAR_CORE_CREATION_BYTECODE,
-    encodeAbiParameters(
-      [
-        { type: "address" }, { type: "bytes" }, { type: "address" },
-        { type: "string" }, { type: "string" }, { type: "address" },
-      ],
-      [authority, encodeAbiParameters([{ type: "address" }], [forkDeployer]), forkDeployer, "Token", "TKN", MAINNET_WETH],
-    ),
-  ]);
-  const core = predictCreateXAddress(coreInit, MODULAR_CORE_SALT);
+  // The core implementation is CREATE2 (config-bound, may differ per chain); the
+  // user-facing core is the CREATE3 bootstrap proxy (salt-only, brand-derived).
+  const proxySalt = proxySaltFor({ salt: "token", name: "Token", symbol: "TKN" }, "modular-core");
+  const core = predictCreateXCreate3Address(proxySalt);
   assert.equal(core.toLowerCase(), forkDeployed.core.toLowerCase());
 
   // Multi-tenant bridge: constructor takes the operator and an empty link set.

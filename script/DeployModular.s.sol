@@ -10,6 +10,7 @@ import {AxelarGatewayAdapter} from "@openzeppelin/community-contracts/crosschain
 import {IAxelarGateway} from "@axelar-network/axelar-gmp-sdk-solidity/contracts/interfaces/IAxelarGateway.sol";
 import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
 import {ModularTokenCore} from "../src/core/ModularTokenCore.sol";
+import {BootstrapProxy} from "../src/utils/BootstrapProxy.sol";
 import {OwnedAuthority} from "../src/modules/OwnedAuthority.sol";
 import {NullAuthority} from "../src/modules/NullAuthority.sol";
 import {ERC7786BridgeModule} from "../src/modules/ERC7786BridgeModule.sol";
@@ -19,6 +20,7 @@ import {ModuleCapabilities} from "../src/interfaces/IModule.sol";
 
 interface ICreateX {
     function deployCreate2(bytes32 salt, bytes memory initCode) external payable returns (address);
+    function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
 }
 
 /// @notice Deploys the modular topology (authority, core, bridge, adapter, positions)
@@ -147,6 +149,43 @@ contract DeployModularScript is Script {
         core.registerPositionModule(asset, positions);
     }
 
+    /// @dev CreateX's CREATE3 inner deployer initcode hash (see CreateX.computeCreate3Address).
+    bytes32 internal constant CREATE3_DEPLOYER_INITCODE_HASH =
+        0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
+
+    /// The user-facing core address derives from the brand only (salt-only CREATE3), so
+    /// it is identical on every chain regardless of per-chain configuration like WETH.
+    function proxySaltFor(string memory name, string memory symbol) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked("modular-core:", name, ":", symbol));
+    }
+
+    function implSaltFor(bytes32 proxySalt) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(proxySalt, ":impl"));
+    }
+
+    function create3Address(bytes32 salt) internal view returns (address) {
+        bytes32 guardedSalt = keccak256(abi.encode(salt));
+        address proxyDeployer = address(
+            uint160(
+                uint256(
+                    keccak256(
+                        abi.encodePacked(bytes1(0xff), address(CREATEX), guardedSalt, CREATE3_DEPLOYER_INITCODE_HASH)
+                    )
+                )
+            )
+        );
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes2(0xd694), proxyDeployer, bytes1(0x01))))));
+    }
+
+    function deployCreate3Once(bytes32 salt, bytes memory initCode) internal returns (address addr) {
+        addr = create3Address(salt);
+        if (addr.code.length == 0) {
+            require(CREATEX.deployCreate3(salt, initCode) == addr, "CreateX CREATE3 address mismatch");
+        } else {
+            console.log("already deployed:", addr);
+        }
+    }
+
     function deployCreate2Once(bytes32 salt, bytes memory initCode) internal returns (address addr) {
         addr = create2Address(salt, initCode);
         if (addr.code.length == 0) {
@@ -220,11 +259,28 @@ contract DeployModularScript is Script {
 
         address authority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode());
         address nullAuthority = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
-        ModularTokenCore core = ModularTokenCore(
+        bytes32 proxySalt = proxySaltFor(name, symbol);
+        ModularTokenCore impl = ModularTokenCore(
             payable(deployCreate2Once(
-                    CORE_SALT, coreInitCode(authority, abi.encode(deployer), deployer, name, symbol, local.weth)
+                    implSaltFor(proxySalt),
+                    coreInitCode(authority, abi.encode(deployer), deployer, name, symbol, local.weth)
                 ))
         );
+        BootstrapProxy coreProxy = BootstrapProxy(
+            payable(deployCreate3Once(
+                    proxySalt, abi.encodePacked(type(BootstrapProxy).creationCode, abi.encode(deployer))
+                ))
+        );
+        if (!coreProxy.bootstrapped()) {
+            coreProxy.bootstrap(
+                address(impl),
+                abi.encodeCall(
+                    ModularTokenCore.initialize,
+                    (abi.encode(authority, abi.encode(deployer), deployer, name, symbol, local.weth))
+                )
+            );
+        }
+        ModularTokenCore core = ModularTokenCore(payable(address(coreProxy)));
 
         ERC7786BridgeModule bridge;
         AxelarGatewayAdapter adapter;

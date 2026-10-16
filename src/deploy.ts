@@ -1,8 +1,11 @@
 import {
   concat,
   encodeAbiParameters,
+  getCreate2Address,
+  getCreateAddress,
   keccak256,
   stringToBytes,
+  stringToHex,
   zeroAddress,
   type Address,
   type Hex,
@@ -85,4 +88,37 @@ export function predictCreateXAddress(initCode: Hex, salt: Hex = DEPLOY_SALT): A
     concat(["0xff", CREATEX_ADDRESS, guardedSalt, keccak256(initCode)]),
   );
   return `0x${digest.slice(-40)}` as Address;
+}
+
+/** CreateX's CREATE3 inner deployer initcode hash (see CreateX.computeCreate3Address). */
+export const CREATE3_DEPLOYER_INITCODE_HASH: Hex =
+  "0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f";
+
+/**
+ * Predicts the CreateX deployCreate3 address: salt-only (initcode-independent), so a
+ * bootstrap proxy address is stable across chains regardless of its configuration.
+ * Verified against the real CreateX in test/CreateX.fork.t.sol.
+ */
+export function predictCreateXCreate3Address(salt: Hex): Address {
+  const guardedSalt = keccak256(encodeAbiParameters([{ type: "bytes32" }], [salt]));
+  const proxyDeployer = getCreate2Address({
+    from: CREATEX_ADDRESS,
+    salt: guardedSalt,
+    bytecodeHash: CREATE3_DEPLOYER_INITCODE_HASH,
+  });
+  return getCreateAddress({ from: proxyDeployer, nonce: 1n });
+}
+
+/**
+ * The user-facing proxy salt derives from the brand only, so per-chain configuration
+ * (WETH, authority data) never perturbs the address. An explicit custom salt wins.
+ */
+export function proxySaltFor(config: { salt: string; name: string; symbol: string }, prefix: string): Hex {
+  if (config.salt !== DEFAULT_TOKEN_SALT) return saltFromText(config.salt);
+  return keccak256(stringToHex(`${prefix}:${config.name}:${config.symbol}`));
+}
+
+/** The implementation's CREATE2 salt, derived from the proxy salt. */
+export function implSaltFor(proxySalt: Hex): Hex {
+  return keccak256(concat([proxySalt, stringToHex(":impl")]));
 }

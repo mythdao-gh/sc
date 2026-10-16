@@ -4,6 +4,7 @@ pragma solidity ^0.8.13;
 import {Script} from "forge-std/Script.sol";
 import {console} from "forge-std/console.sol";
 import {Token} from "../src/Token.sol";
+import {BootstrapProxy} from "../src/utils/BootstrapProxy.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {AxelarGatewayAdapter} from "@openzeppelin/community-contracts/crosschain/axelar/AxelarGatewayAdapter.sol";
@@ -15,6 +16,7 @@ interface ICreateX {
         uint256 initCallAmount;
     }
     function deployCreate2(bytes32 salt, bytes memory initCode) external payable returns (address);
+    function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
     function computeCreate2Address(bytes32 salt, bytes32 initCodeHash) external view returns (address);
     function deployCreate2AndInit(
         bytes32 salt,
@@ -28,8 +30,20 @@ interface ICreateX {
 contract DeployScript is Script {
     // CreateX is deployed at the same address on all chains
     ICreateX constant CREATEX = ICreateX(0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed);
-    bytes32 constant SALT = keccak256("token");
     bytes32 constant ADAPTER_SALT = keccak256("modular-axelar-adapter");
+    /// @dev CreateX's CREATE3 inner deployer initcode hash (see CreateX.computeCreate3Address).
+    bytes32 internal constant CREATE3_DEPLOYER_INITCODE_HASH =
+        0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f;
+
+    /// The user-facing proxy address derives from the brand only (salt-only CREATE3), so
+    /// it is identical on every chain regardless of per-chain configuration like WETH.
+    function proxySaltFor(string memory name, string memory symbol) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked("token:", name, ":", symbol));
+    }
+
+    function implSaltFor(bytes32 proxySalt) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(proxySalt, ":impl"));
+    }
 
     struct ChainConfig {
         uint256 chainId;
@@ -114,27 +128,60 @@ contract DeployScript is Script {
         }
     }
 
+    /// @dev CREATE3 via CreateX: keccak256(rlp([create2(CreateX, guardedSalt, create3DeployerHash), 1])).
+    function create3Address(bytes32 salt) internal view returns (address) {
+        bytes32 guardedSalt = keccak256(abi.encode(salt));
+        address proxyDeployer = address(
+            uint160(
+                uint256(
+                    keccak256(
+                        abi.encodePacked(bytes1(0xff), address(CREATEX), guardedSalt, CREATE3_DEPLOYER_INITCODE_HASH)
+                    )
+                )
+            )
+        );
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes2(0xd694), proxyDeployer, bytes1(0x01))))));
+    }
+
+    function deployCreate3Once(bytes32 salt, bytes memory initCode) internal returns (address addr) {
+        addr = create3Address(salt);
+        if (addr.code.length == 0) {
+            require(CREATEX.deployCreate3(salt, initCode) == addr, "CreateX CREATE3 address mismatch");
+        } else {
+            console.log("already deployed:", addr);
+        }
+    }
+
     function run() public {
         address deployer = vm.envAddress("DEPLOYER");
         ChainConfig memory local = currentChain();
         ChainConfig[] memory all = chains();
+        string memory name = vm.envOr("TOKEN_NAME", string("Token"));
+        string memory symbol = vm.envOr("TOKEN_SYMBOL", string("TKN"));
+        bytes32 proxySalt = proxySaltFor(name, symbol);
 
         vm.startBroadcast(deployer);
 
-        Token token = Token(
+        // Implementation via CREATE2 (per-chain config baked in; address may differ per
+        // chain), then the CREATE3 bootstrap proxy whose address is the user-facing token
+        // address: salt-only, stable on every chain.
+        Token impl = Token(
             payable(deployCreate2Once(
-                    SALT,
-                    abi.encodePacked(
-                        type(Token).creationCode,
-                        abi.encode(
-                            deployer,
-                            vm.envOr("TOKEN_NAME", string("Token")),
-                            vm.envOr("TOKEN_SYMBOL", string("TKN")),
-                            local.weth
-                        )
-                    )
+                    implSaltFor(proxySalt),
+                    abi.encodePacked(type(Token).creationCode, abi.encode(deployer, name, symbol, local.weth))
                 ))
         );
+        BootstrapProxy proxy = BootstrapProxy(
+            payable(deployCreate3Once(
+                    proxySalt, abi.encodePacked(type(BootstrapProxy).creationCode, abi.encode(deployer))
+                ))
+        );
+        if (!proxy.bootstrapped()) {
+            proxy.bootstrap(
+                address(impl), abi.encodeCall(Token.initialize, (abi.encode(deployer, name, symbol, local.weth)))
+            );
+        }
+        Token token = Token(payable(address(proxy)));
         AxelarGatewayAdapter adapter =
             AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
 

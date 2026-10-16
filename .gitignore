@@ -27,3 +27,6 @@ dist/
 playwright-report/
 test-results/
 tests/.e2e/
+
+# Forge broadcast receipts (transient; estimate-gas.sh writes these)
+broadcast/

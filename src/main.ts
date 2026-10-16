@@ -20,6 +20,7 @@ import {
   type WalletClient,
 } from "viem";
 import {
+  bootstrapProxyAbi,
   authorityAbi,
   axelarAdapterAbi,
   axelarGasServiceAbi,
@@ -38,7 +39,10 @@ import {
   DEFAULT_TOKEN_SYMBOL,
   deploymentConfigFromSearch,
   MODULAR_CORE_SALT,
+  implSaltFor,
   predictCreateXAddress,
+  predictCreateXCreate3Address,
+  proxySaltFor,
   saltFromText,
   wethForChain,
 } from "./deploy";
@@ -50,6 +54,7 @@ import {
 import {
   MODULAR_CORE_CREATION_BYTECODE,
   OWNED_AUTHORITY_CREATION_BYTECODE,
+  BOOTSTRAP_PROXY_CREATION_BYTECODE,
 } from "./generated/modular-bytecode";
 import {
   CONTRACT_ADDRESS,
@@ -925,10 +930,116 @@ async function ensureDeploymentGas(targetChainId: number, deploymentCall: Deploy
   addActivity("Relay delivered enough target gas for deployment.", "success");
 }
 
+async function deployImplementationAndProxy(
+  implInit: Hex,
+  proxySalt: Hex,
+  initializeData: Hex,
+  targetChain: ReturnType<typeof getSupportedChain> & object,
+  label: string,
+): Promise<{ address: Address; hash: Hash }> {
+  if (!walletClient || !account) throw new Error("Connect a wallet before deploying.");
+  const client = readClient;
+  if (!client) throw new Error("The selected network has no readable RPC client.");
+  const proxyInit: Hex = concat([
+    BOOTSTRAP_PROXY_CREATION_BYTECODE,
+    encodeAbiParameters([{ type: "address" }], [account]),
+  ]);
+  const implSalt = implSaltFor(proxySalt);
+
+  // 1. Implementation via CREATE2 (or plain CREATE on chains without CreateX).
+  let impl: Address | undefined;
+  if (createXAvailable) {
+    impl = predictCreateXAddress(implInit, implSalt);
+    const existing = await client.getCode({ address: impl });
+    if (!existing || existing === "0x") {
+      const call: DeploymentCall = {
+        to: CREATEX_ADDRESS,
+        data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [implSalt, implInit] }),
+      };
+      await ensureDeploymentGas(targetChain.id, call);
+      const hash = await walletClient.writeContract({
+        address: CREATEX_ADDRESS, abi: createXAbi, functionName: "deployCreate2",
+        args: [implSalt, implInit], account, chain: targetChain,
+      });
+      setStatus(`${label} implementation submitted: ${shortenAddress(hash, 10)}`, "info");
+      await waitForTransaction(hash, client);
+    }
+  } else {
+    const call: DeploymentCall = { data: implInit };
+    await ensureDeploymentGas(targetChain.id, call);
+    const hash = await walletClient.sendTransaction({ account, data: implInit, chain: targetChain });
+    setStatus(`${label} implementation submitted: ${shortenAddress(hash, 10)}`, "info");
+    const receipt = await client.waitForTransactionReceipt({ hash });
+    if (receipt.status === "reverted") throw new Error(`The ${label} implementation deployment was reverted.`);
+    if (!receipt.contractAddress) throw new Error(`The ${label} implementation receipt had no contract address.`);
+    impl = receipt.contractAddress;
+  }
+
+  if (!impl) throw new Error("The implementation address was not determined.");
+  // 2. The bootstrap proxy: CREATE3 (salt-only address, stable across chains) or plain CREATE.
+  let proxyAddress: Address | undefined;
+  if (createXAvailable) {
+    proxyAddress = predictCreateXCreate3Address(proxySalt);
+    const existing = await client.getCode({ address: proxyAddress });
+    if (!existing || existing === "0x") {
+      const call: DeploymentCall = {
+        to: CREATEX_ADDRESS,
+        data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate3", args: [proxySalt, proxyInit] }),
+      };
+      await ensureDeploymentGas(targetChain.id, call);
+      const hash = await walletClient.writeContract({
+        address: CREATEX_ADDRESS, abi: createXAbi, functionName: "deployCreate3",
+        args: [proxySalt, proxyInit], account, chain: targetChain,
+      });
+      setStatus(`${label} proxy submitted: ${shortenAddress(hash, 10)}`, "info");
+      await waitForTransaction(hash, client);
+    }
+  } else {
+    const call: DeploymentCall = { data: proxyInit };
+    await ensureDeploymentGas(targetChain.id, call);
+    const hash = await walletClient.sendTransaction({ account, data: proxyInit, chain: targetChain });
+    setStatus(`${label} proxy submitted: ${shortenAddress(hash, 10)}`, "info");
+    const receipt = await client.waitForTransactionReceipt({ hash });
+    if (receipt.status === "reverted") throw new Error(`The ${label} proxy deployment was reverted.`);
+    if (!receipt.contractAddress) throw new Error(`The ${label} proxy receipt had no contract address.`);
+    proxyAddress = receipt.contractAddress;
+  }
+
+  if (!proxyAddress) throw new Error("The proxy address was not determined.");
+  // 3. Bootstrap: bind the implementation and initialize it in the proxy's storage.
+  const bootstrapped = await client.readContract({
+    address: proxyAddress, abi: bootstrapProxyAbi, functionName: "bootstrapped",
+  }).catch(() => false);
+  if (!bootstrapped) {
+    const call: DeploymentCall = {
+      to: proxyAddress,
+      data: encodeFunctionData({ abi: bootstrapProxyAbi, functionName: "bootstrap", args: [impl, initializeData] }),
+    };
+    await ensureDeploymentGas(targetChain.id, call);
+    if (!walletClient || !account || chainId !== targetChain.id) {
+      throw new Error("The wallet changed networks while funding deployment gas.");
+    }
+    const hash = await walletClient.writeContract({
+      address: proxyAddress, abi: bootstrapProxyAbi, functionName: "bootstrap",
+      args: [impl, initializeData], account, chain: targetChain,
+    });
+    setStatus(`${label} bootstrap submitted: ${shortenAddress(hash, 10)}`, "info");
+    const receipt = await client.waitForTransactionReceipt({ hash });
+    if (receipt.status === "reverted") throw new Error(`The ${label} bootstrap was reverted.`);
+    return { address: proxyAddress, hash };
+  }
+  const code = await client.getCode({ address: proxyAddress });
+  if (!code || code === "0x") throw new Error("The bootstrap proxy has no code.");
+  const implCode = await client.getCode({ address: impl });
+  if (!implCode || implCode === "0x") throw new Error(`A ${label} is already deployed at ${proxyAddress}.`);
+  throw new Error(`A ${label} is already deployed at ${proxyAddress}.`);
+}
+
 async function deployModularFromWallet(
   owner: Address,
   name: string,
   symbol: string,
+  saltText: string,
   targetChain: ReturnType<typeof getSupportedChain> & object,
 ): Promise<void> {
   if (!walletClient || !account) throw new Error("Connect a wallet before deploying.");
@@ -938,9 +1049,9 @@ async function deployModularFromWallet(
   ]);
   const client = readClient;
   if (!client) throw new Error("The selected network has no readable RPC client.");
+  const weth = wethForChain(targetChain.id);
 
   let authority: Address | undefined;
-  let corePredicted: Address | undefined;
   if (createXAvailable) {
     authority = predictCreateXAddress(authorityInit, AUTHORITY_SALT);
     const existing = await client.getCode({ address: authority });
@@ -965,57 +1076,40 @@ async function deployModularFromWallet(
     const call: DeploymentCall = { data: authorityInit };
     await ensureDeploymentGas(targetChain.id, call);
     const hash = await walletClient.sendTransaction({ account, data: authorityInit, chain: targetChain });
-    setStatus(`Authority module submitted: ${shortenAddress(hash, 10)}`, "info");
+    setStatus(`Authority module submitted: ${shortenAddress(hash, 10)})`, "info");
     const receipt = await client.waitForTransactionReceipt({ hash });
     if (receipt.status === "reverted") throw new Error("The authority deployment was reverted.");
     if (!receipt.contractAddress) throw new Error("The authority receipt had no contract address.");
     authority = receipt.contractAddress;
   }
 
-  const coreInit = concat([
+  const coreImplInit = concat([
     MODULAR_CORE_CREATION_BYTECODE,
     encodeAbiParameters(
       [
         { type: "address" }, { type: "bytes" }, { type: "address" },
         { type: "string" }, { type: "string" }, { type: "address" },
       ],
-      [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, wethForChain(targetChain.id)],
+      [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, weth],
     ),
   ]);
-  let hash: Hash;
-  if (createXAvailable) {
-    corePredicted = predictCreateXAddress(coreInit, MODULAR_CORE_SALT);
-    const existing = await client.getCode({ address: corePredicted });
-    if (existing && existing !== "0x") throw new Error(`A modular core is already deployed at ${corePredicted}.`);
-    const call: DeploymentCall = {
-      to: CREATEX_ADDRESS,
-      data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [MODULAR_CORE_SALT, coreInit] }),
-    };
-    await ensureDeploymentGas(targetChain.id, call);
-    hash = await walletClient.writeContract({
-      address: CREATEX_ADDRESS,
-      abi: createXAbi,
-      functionName: "deployCreate2",
-      args: [MODULAR_CORE_SALT, coreInit],
-      account,
-      chain: targetChain,
-    });
-  } else {
-    const call: DeploymentCall = { data: coreInit };
-    await ensureDeploymentGas(targetChain.id, call);
-    hash = await walletClient.sendTransaction({ account, data: coreInit, chain: targetChain });
-  }
+  const initializeData = encodeFunctionData({
+    abi: modularCoreAbi,
+    functionName: "initialize",
+    args: [encodeAbiParameters(
+      [
+        { type: "address" }, { type: "bytes" }, { type: "address" },
+        { type: "string" }, { type: "string" }, { type: "address" },
+      ],
+      [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, weth],
+    )],
+  });
+  const proxySalt = proxySaltFor({ salt: saltText, name, symbol }, "modular-core");
+  const { address, hash } = await deployImplementationAndProxy(
+    coreImplInit, proxySalt, initializeData, targetChain, "modular core",
+  );
 
-  setStatus(`Modular core submitted: ${shortenAddress(hash, 10)}`, "info");
-  addActivity(`Modular core submitted (${shortenAddress(hash, 10)})`, "info");
-  const receipt = await client.waitForTransactionReceipt({ hash });
-  if (receipt.status === "reverted") throw new Error("The modular core deployment was reverted.");
-  const address = corePredicted ?? receipt.contractAddress;
-  if (!address) throw new Error("The deployment receipt did not include a contract address.");
-  const deployedCode = await client.getCode({ address });
-  if (!deployedCode || deployedCode === "0x") throw new Error("The receipt succeeded but no contract code was found.");
-
-  lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(corePredicted) };
+  lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(createXAvailable) };
   renderDeploymentResult(lastDeployment);
   setStatus("Modular core deployment confirmed.", "success");
   addActivity(`Modular core deployed at ${shortenAddress(address)} (authority ${shortenAddress(authority)})`, "success");
@@ -1027,7 +1121,7 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
     throw new Error("Connect a wallet on a supported network before deploying.");
   }
   const owner = parseAddress(getInput(form, "owner"), "Owner");
-  const salt = saltFromText(getInput(form, "salt"));
+  const saltText = getInput(form, "salt");
   const name = getInput(form, "name");
   const symbol = getInput(form, "symbol");
   if (createXAvailable === undefined) {
@@ -1037,60 +1131,26 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   const topologyField = form.elements.namedItem("topology");
   const modular = topologyField instanceof HTMLSelectElement && topologyField.value === "modular";
   if (modular) {
-    await deployModularFromWallet(owner, name, symbol, targetChain);
+    await deployModularFromWallet(owner, name, symbol, saltText, targetChain);
     return;
   }
 
-  const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol, wethForChain(targetChain.id));
-  let hash: Hash;
-  let predicted: Address | undefined;
+  const weth = wethForChain(targetChain.id);
+  const implInit = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol, weth);
+  const initializeData = encodeFunctionData({
+    abi: tokenAbi,
+    functionName: "initialize",
+    args: [encodeAbiParameters(
+      [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
+      [owner, name, symbol, weth],
+    )],
+  });
+  const proxySalt = proxySaltFor({ salt: saltText, name, symbol }, "token");
+  const { address, hash } = await deployImplementationAndProxy(
+    implInit, proxySalt, initializeData, targetChain, "token",
+  );
 
-  if (createXAvailable) {
-    predicted = predictCreateXAddress(initCode, salt);
-    const existingCode = await readClient?.getCode({ address: predicted });
-    if (existingCode && existingCode !== "0x") throw new Error(`A token is already deployed at ${predicted}.`);
-  }
-
-  const deploymentCall: DeploymentCall = createXAvailable
-    ? {
-        to: CREATEX_ADDRESS,
-        data: encodeFunctionData({
-          abi: createXAbi,
-          functionName: "deployCreate2",
-          args: [salt, initCode],
-        }),
-      }
-    : { data: initCode };
-  await ensureDeploymentGas(targetChain.id, deploymentCall);
-
-  if (!walletClient || !account || chainId !== targetChain.id) {
-    throw new Error("The wallet changed networks while funding deployment gas.");
-  }
-  if (createXAvailable) {
-    hash = await walletClient.writeContract({
-      address: CREATEX_ADDRESS,
-      abi: createXAbi,
-      functionName: "deployCreate2",
-      args: [salt, initCode],
-      account,
-      chain: targetChain,
-    });
-  } else {
-    hash = await walletClient.sendTransaction({ account, data: initCode, chain: targetChain });
-  }
-
-  setStatus(`Token deployment submitted: ${shortenAddress(hash, 10)}`, "info");
-  addActivity(`Token deployment submitted (${shortenAddress(hash, 10)})`, "info");
-  const client = readClient;
-  if (!client) throw new Error("The selected network has no readable RPC client.");
-  const receipt = await client.waitForTransactionReceipt({ hash });
-  if (receipt.status === "reverted") throw new Error("The token deployment was reverted.");
-  const address = predicted ?? receipt.contractAddress;
-  if (!address) throw new Error("The deployment receipt did not include a contract address.");
-  const deployedCode = await client.getCode({ address });
-  if (!deployedCode || deployedCode === "0x") throw new Error("The receipt succeeded but no contract code was found.");
-
-  lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(predicted) };
+  lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(createXAvailable) };
   renderDeploymentResult(lastDeployment);
   setStatus("Token deployment confirmed.", "success");
   addActivity(`Token deployed at ${shortenAddress(address)}`, "success");

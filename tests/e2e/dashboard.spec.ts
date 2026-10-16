@@ -2,9 +2,24 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { toFunctionSelector } from "viem";
 
 const rpcUrl = "http://127.0.0.1:8545";
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+const IMPLEMENTATION_SELECTOR = toFunctionSelector("function implementation() view returns (address)");
+
+/** Reads the implementation a bootstrap proxy delegates to. */
+async function proxyImplementation(proxyAddress: string): Promise<string> {
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: proxyAddress, data: IMPLEMENTATION_SELECTOR }, "latest"] }),
+  });
+  const body = await response.json() as { result?: string };
+  if (!body.result || body.result.length < 66) throw new Error("implementation() call failed");
+  return `0x${body.result.slice(-40)}`;
+}
 
 type Deployment = {
   address: string;
@@ -270,13 +285,17 @@ test("deploys a minimal modular profile from the browser wallet", async ({ page 
   const deployedAddress = match?.[1];
   if (!deployedAddress) throw new Error("The deploy result did not contain an address.");
 
+  // The user-facing address hosts the bootstrap proxy (its runtime code embeds the
+  // immutable bootstrapper, so it differs per deployer). Bytecode parity is checked on
+  // the implementation the proxy delegates to.
   const artifact = JSON.parse(
     readFileSync(path.resolve(here, "../../out/ModularTokenCore.sol/ModularTokenCore.json"), "utf8"),
   ) as { deployedBytecode: { object: string } };
+  const implAddress = await proxyImplementation(deployedAddress);
   const response = await fetch(rpcUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [deployedAddress, "latest"] }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [implAddress, "latest"] }),
   });
   const body = await response.json() as { result?: string };
   expect(body.result?.toLowerCase()).toBe(artifact.deployedBytecode.object.toLowerCase());
@@ -318,8 +337,12 @@ test("deploys from the browser wallet with Forge-identical bytecode", async ({ p
     return body.result ?? "";
   }
 
-  const browserCode = await rpc("eth_getCode", [deployedAddress, "latest"]);
-  const forgeCode = await rpc("eth_getCode", [loadDeployment().address, "latest"]);
+  // Compare implementation bytecode (the proxy runtime embeds the immutable
+  // bootstrapper, so proxies differ per deployer by design).
+  const browserImpl = await proxyImplementation(deployedAddress);
+  const forgeImpl = await proxyImplementation(loadDeployment().address);
+  const browserCode = await rpc("eth_getCode", [browserImpl, "latest"]);
+  const forgeCode = await rpc("eth_getCode", [forgeImpl, "latest"]);
   expect(browserCode.toLowerCase()).toBe(artifact.deployedBytecode.object.toLowerCase());
   expect(browserCode.toLowerCase()).toBe(forgeCode.toLowerCase());
 

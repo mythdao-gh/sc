@@ -4,9 +4,12 @@ pragma solidity ^0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {DeployModularScript} from "../script/DeployModular.s.sol";
+import {BootstrapProxy} from "../src/utils/BootstrapProxy.sol";
+import {ModularTokenCore} from "../src/core/ModularTokenCore.sol";
 
 interface ICreateXDeploy {
     function deployCreate2(bytes32 salt, bytes memory initCode) external payable returns (address);
+    function deployCreate3(bytes32 salt, bytes memory initCode) external payable returns (address);
 }
 
 /// @notice Fork test: every modular contract deploys through the real CreateX at the
@@ -29,17 +32,42 @@ contract DeployModularForkTest is Test, DeployModularScript {
     function test_fork_modularTopologyAddressesAreDeterministic() public {
         address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode());
         assertPredictedDeployment(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
-        address core = assertPredictedDeployment(
-            CORE_SALT, coreInitCode(authority, abi.encode(DEPLOYER), DEPLOYER, "Token", "TKN", currentChain().weth)
+        // The core ships as implementation (CREATE2, config-bound) plus the user-facing
+        // bootstrap proxy (CREATE3, salt-only: stable across chains for the brand).
+        bytes32 proxySalt = proxySaltFor("Token", "TKN");
+        assertPredictedDeployment(
+            implSaltFor(proxySalt),
+            coreInitCode(authority, abi.encode(DEPLOYER), DEPLOYER, "Token", "TKN", currentChain().weth)
         );
         assertPredictedDeployment(BRIDGE_SALT, bridgeInitCode(DEPLOYER));
         assertPredictedDeployment(ADAPTER_SALT, adapterInitCode(currentChain().axelarGateway, DEPLOYER));
 
-        // The deployed core is wired to the deployed authority and holder.
-        ModularTokenCoreView coreView = ModularTokenCoreView(core);
+        vm.startPrank(DEPLOYER);
+        address proxyAddr = ICreateXDeploy(address(CREATEX))
+            .deployCreate3(proxySalt, abi.encodePacked(type(BootstrapProxy).creationCode, abi.encode(DEPLOYER)));
+        vm.stopPrank();
+        assertEq(proxyAddr, create3Address(proxySalt), "CREATE3 proxy address mismatch");
+
+        BootstrapProxy proxy = BootstrapProxy(payable(proxyAddr));
+        address impl = create2Address(
+            implSaltFor(proxySalt),
+            coreInitCode(authority, abi.encode(DEPLOYER), DEPLOYER, "Token", "TKN", currentChain().weth)
+        );
+        vm.prank(DEPLOYER);
+        proxy.bootstrap(
+            impl,
+            abi.encodeCall(
+                ModularTokenCore.initialize,
+                (abi.encode(authority, abi.encode(DEPLOYER), DEPLOYER, "Token", "TKN", currentChain().weth))
+            )
+        );
+
+        // The deployed core (via the proxy) is wired to the deployed authority and holder.
+        ModularTokenCoreView coreView = ModularTokenCoreView(proxyAddr);
         assertEq(address(coreView.authority()), authority);
         assertEq(coreView.balanceOf(DEPLOYER), coreView.totalSupply());
         assertEq(coreView.name(), "Token");
+        assertEq(coreView.weth(), currentChain().weth);
     }
 
     /// @notice A second deployer reuses every shared module: the overrides deploy only
@@ -67,12 +95,12 @@ contract DeployModularForkTest is Test, DeployModularScript {
         vm.setEnv("BRIDGE_ADDRESS", vm.toString(canonicalBridge));
         run();
 
-        // Only the second core was deployed; every module address is the shared one.
-        address coreB = create2Address(
-            CORE_SALT,
-            coreInitCode(canonicalAuthority, abi.encode(second), second, "CopyCoin", "COPY", currentChain().weth)
-        );
-        assertGt(coreB.code.length, 0, "second core not deployed");
+        // Only the second core was deployed (impl + CREATE3 proxy); every module
+        // address is the shared one.
+        bytes32 proxySaltB = proxySaltFor("CopyCoin", "COPY");
+        address coreB = create3Address(proxySaltB);
+        assertGt(coreB.code.length, 0, "second core proxy not deployed");
+        assertEq(ModularTokenCoreView(coreB).name(), "CopyCoin");
         address authorityB = create2Address(AUTHORITY_SALT, authorityInitCode());
         assertEq(authorityB, canonicalAuthority, "authority must be shared, not redeployed");
         address adapterB = adapterAddressFor(currentChain(), second);
@@ -101,4 +129,5 @@ interface ModularTokenCoreView {
     function balanceOf(address) external view returns (uint256);
     function totalSupply() external view returns (uint256);
     function name() external view returns (string memory);
+    function weth() external view returns (address);
 }
