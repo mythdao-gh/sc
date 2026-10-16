@@ -240,3 +240,7 @@ User-directed structural changes; each sub-phase commits separately.
    WETH) no longer perturbs the user-facing address: the address is stable across all
    chains for all brands. Deploy scripts deploy impl (CREATE2) + proxy (CREATE3) +
    bootstrap; TypeScript predicts the CREATE3 address for the UI.
+
+**Status**: landed — 7a+7c `2dcdbc1` (authority bootstrap data, RoleAuthority, call-data-aware
+isAuthorized, ETH/WETH wrapping), 7b `c0e5ebb` (per-asset shared positions), 7d `ca9a2a3`
+(BootstrapProxy + CREATE3 deploy paths in scripts, browser, fork-verified prediction).
