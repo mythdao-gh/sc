@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
+import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
 import {ModularTokenCore} from "../../src/core/ModularTokenCore.sol";
 import {OwnedAuthority} from "../../src/modules/OwnedAuthority.sol";
 import {MockPositionModule} from "../../src/modules/MockPositionModule.sol";
@@ -115,7 +116,11 @@ contract ModularTokenInvariantHandler is Test {
         if (balance == 0) return;
         uint256 amount = bound(rawAmount, 1, balance);
         vm.prank(from);
-        try bridge.crosschainTransfer(InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, to), amount) returns (bytes32) {
+        try bridge.crosschainTransfer(
+            address(token), InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, to), amount
+        ) returns (
+            bytes32
+        ) {
             ++calls;
         } catch {}
     }
@@ -126,8 +131,9 @@ contract ModularTokenInvariantHandler is Test {
         uint256 amount = bound(rawAmount, 1, 10 ether);
         bytes32 receiveId = keccak256(abi.encode("bridge", calls, fromSeed, amount));
         bytes memory sender = InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, address(bridge));
-        bytes memory payload =
-            abi.encode(InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, from), abi.encodePacked(to), amount);
+        bytes memory payload = abi.encode(
+            InteroperableAddress.formatEvmV1(REMOTE_CHAIN_ID, from), abi.encodePacked(to), amount, address(token)
+        );
 
         vm.prank(address(gateway));
         try bridge.receiveMessage(receiveId, sender, payload) returns (bytes4) {
@@ -157,7 +163,7 @@ contract ModularTokenCoreInvariantTest is Test {
         underlying.mint(address(0xB0B), 1_000 ether);
         underlying.mint(address(0xCA01), 1_000 ether);
 
-        bridge = new ERC7786BridgeModule(token);
+        bridge = new ERC7786BridgeModule(address(this), new CrosschainLinked.Link[](0));
         gateway = new MockGateway();
         token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
         bridge.addChain(address(gateway), 2);

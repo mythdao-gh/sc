@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {Strings} from "openzeppelin-contracts/contracts/utils/Strings.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
+import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
 import {AxelarGatewayAdapter} from "@openzeppelin/community-contracts/crosschain/axelar/AxelarGatewayAdapter.sol";
 import {IAxelarGateway} from "@axelar-network/axelar-gmp-sdk-solidity/contracts/interfaces/IAxelarGateway.sol";
 import {ModularTokenCore} from "../src/core/ModularTokenCore.sol";
@@ -37,7 +38,7 @@ contract ERC7786BridgeAxelarForkTest is Test {
     function test_fork_bridgeModuleRoutesThroughAxelarGateway() public {
         AxelarGatewayAdapter adapter = new AxelarGatewayAdapter(IAxelarGateway(AXELAR_GATEWAY_MAINNET), address(this));
         ModularTokenCore token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
-        ERC7786BridgeModule bridge = new ERC7786BridgeModule(token);
+        ERC7786BridgeModule bridge = new ERC7786BridgeModule(address(this), new CrosschainLinked.Link[](0));
         token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
 
         adapter.registerChainEquivalence(InteroperableAddress.formatEvmV1(10), "optimism");
@@ -49,7 +50,7 @@ contract ERC7786BridgeAxelarForkTest is Test {
         uint256 supplyBefore = token.totalSupply();
 
         vm.recordLogs();
-        bridge.crosschainTransfer(to, amount);
+        bridge.crosschainTransfer(address(token), to, amount);
 
         // The core burned the bridged amount on the source chain.
         assertEq(token.totalSupply(), supplyBefore - amount);
@@ -71,15 +72,17 @@ contract ERC7786BridgeAxelarForkTest is Test {
             assertEq(destinationContractAddress, Strings.toChecksumHexString(REMOTE_ADAPTER));
 
             // The ERC-7786 message goes from the local bridge module to its remote
-            // counterpart (was the monolith token); the end recipient travels inside
-            // the BridgeFungible payload, exactly as before.
+            // counterpart (was the monolith token); the end recipient and the tenant
+            // core travel inside the extended BridgeFungible payload.
             (bytes memory sender, bytes memory recipient, bytes memory inner) =
                 abi.decode(payload, (bytes, bytes, bytes));
             assertEq(sender, InteroperableAddress.formatEvmV1(1, address(bridge)));
             assertEq(recipient, InteroperableAddress.formatEvmV1(10, address(bridge)));
-            (, bytes memory innerTo, uint256 innerAmount) = abi.decode(inner, (bytes, bytes, uint256));
+            (, bytes memory innerTo, uint256 innerAmount, address innerCore) =
+                abi.decode(inner, (bytes, bytes, uint256, address));
             assertEq(innerTo, abi.encodePacked(RECIPIENT));
             assertEq(innerAmount, amount);
+            assertEq(innerCore, address(token));
         }
         assertTrue(found, "Axelar ContractCall not emitted");
     }

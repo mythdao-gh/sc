@@ -311,13 +311,15 @@ export const modularCoreAbi = [
   },
 ] as const satisfies Abi;
 
-/** The ERC-7786 bridge module entrypoints (ERC7786BridgeModule.sol). */
+/** The multi-tenant ERC-7786 bridge module entrypoints (ERC7786BridgeModule.sol).
+ *  Every call names the tenant core explicitly; the bridge is shared infrastructure. */
 export const bridgeModuleAbi = [
   {
     type: "function",
     name: "crosschainTransfer",
     stateMutability: "nonpayable",
     inputs: [
+      { name: "core", type: "address" },
       { name: "to", type: "bytes" },
       { name: "amount", type: "uint256" },
     ],
@@ -328,6 +330,7 @@ export const bridgeModuleAbi = [
     name: "crosschainTransferFrom",
     stateMutability: "nonpayable",
     inputs: [
+      { name: "core", type: "address" },
       { name: "from", type: "address" },
       { name: "to", type: "bytes" },
       { name: "amount", type: "uint256" },

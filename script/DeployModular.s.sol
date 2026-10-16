@@ -8,6 +8,7 @@ import {IERC4626} from "openzeppelin-contracts/contracts/interfaces/IERC4626.sol
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {AxelarGatewayAdapter} from "@openzeppelin/community-contracts/crosschain/axelar/AxelarGatewayAdapter.sol";
 import {IAxelarGateway} from "@axelar-network/axelar-gmp-sdk-solidity/contracts/interfaces/IAxelarGateway.sol";
+import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
 import {ModularTokenCore} from "../src/core/ModularTokenCore.sol";
 import {OwnedAuthority} from "../src/modules/OwnedAuthority.sol";
 import {NullAuthority} from "../src/modules/NullAuthority.sol";
@@ -90,8 +91,8 @@ contract DeployModularScript is Script {
         );
     }
 
-    function authorityInitCode(address owner) internal pure returns (bytes memory) {
-        return abi.encodePacked(type(OwnedAuthority).creationCode, abi.encode(owner));
+    function authorityInitCode() internal pure returns (bytes memory) {
+        return type(OwnedAuthority).creationCode;
     }
 
     function nullAuthorityInitCode() internal pure returns (bytes memory) {
@@ -108,8 +109,13 @@ contract DeployModularScript is Script {
         );
     }
 
-    function bridgeInitCode(address core) internal pure returns (bytes memory) {
-        return abi.encodePacked(type(ERC7786BridgeModule).creationCode, abi.encode(core));
+    /// @dev The bridge is multi-tenant: its initcode carries only the operator (the
+    ///      first deployer), so one canonical bridge address can serve every project.
+    function bridgeInitCode(address operator) internal pure returns (bytes memory) {
+        return
+            abi.encodePacked(
+                type(ERC7786BridgeModule).creationCode, abi.encode(operator, new CrosschainLinked.Link[](0))
+            );
     }
 
     function adapterInitCode(address axelarGateway, address owner) internal pure returns (bytes memory) {
@@ -176,19 +182,22 @@ contract DeployModularScript is Script {
             return;
         }
 
-        address authority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode(deployer));
+        address authority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode());
         address nullAuthority = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
         ModularTokenCore core =
             ModularTokenCore(deployCreate2Once(CORE_SALT, coreInitCode(authority, deployer, name, symbol)));
 
         ERC7786BridgeModule bridge;
         AxelarGatewayAdapter adapter;
-        // ADAPTER_ADDRESS reuses an existing canonical Axelar adapter (the ERC-7786
-        // gateway is token-agnostic shared infrastructure): skips its deployment and
-        // one-time equivalence/gateway registrations, and only links the new bridge.
+        // ADAPTER_ADDRESS / BRIDGE_ADDRESS reuse the canonical shared modules: the ERC-7786
+        // gateway adapter and the multi-tenant bridge are infrastructure every project
+        // can share. Overrides skip deployment and all of their one-time registrations.
         address adapterOverride = vm.envOr("ADAPTER_ADDRESS", address(0));
+        address bridgeOverride = vm.envOr("BRIDGE_ADDRESS", address(0));
         if (!minimal) {
-            bridge = ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(address(core))));
+            bridge = bridgeOverride != address(0)
+                ? ERC7786BridgeModule(bridgeOverride)
+                : ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(deployer)));
             adapter = adapterOverride != address(0)
                 ? AxelarGatewayAdapter(adapterOverride)
                 : AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
@@ -219,12 +228,14 @@ contract DeployModularScript is Script {
                         );
                     }
                 }
-                // Skip when the link already points at this adapter so reuse runs stay cheap.
-                bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
-                try bridge.getLink(chainOnly) returns (address gateway, bytes memory) {
-                    if (gateway != address(adapter)) bridge.addChain(address(adapter), remote.chainId);
-                } catch {
-                    bridge.addChain(address(adapter), remote.chainId);
+                // Links are bridge-operator config; only a fresh bridge deployment needs them.
+                if (bridgeOverride == address(0)) {
+                    bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
+                    try bridge.getLink(chainOnly) returns (address gateway, bytes memory) {
+                        if (gateway != address(adapter)) bridge.addChain(address(adapter), remote.chainId);
+                    } catch {
+                        bridge.addChain(address(adapter), remote.chainId);
+                    }
                 }
             }
 

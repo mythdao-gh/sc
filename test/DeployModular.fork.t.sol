@@ -27,10 +27,10 @@ contract DeployModularForkTest is Test, DeployModularScript {
     }
 
     function test_fork_modularTopologyAddressesAreDeterministic() public {
-        address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode(DEPLOYER));
+        address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode());
         assertPredictedDeployment(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
         address core = assertPredictedDeployment(CORE_SALT, coreInitCode(authority, DEPLOYER, "GoatCoin", "GOAT"));
-        assertPredictedDeployment(BRIDGE_SALT, bridgeInitCode(core));
+        assertPredictedDeployment(BRIDGE_SALT, bridgeInitCode(DEPLOYER));
         assertPredictedDeployment(ADAPTER_SALT, adapterInitCode(currentChain().axelarGateway, DEPLOYER));
 
         // The deployed core is wired to the deployed authority and holder.
@@ -61,9 +61,9 @@ contract DeployModularForkTest is Test, DeployModularScript {
         run();
 
         // The second deployer's authority, core, and bridge exist; no second adapter.
-        address authorityB = create2Address(AUTHORITY_SALT, authorityInitCode(second));
+        address authorityB = create2Address(AUTHORITY_SALT, authorityInitCode());
         address coreB = create2Address(CORE_SALT, coreInitCode(authorityB, second, "CopyCoin", "COPY"));
-        address bridgeB = create2Address(BRIDGE_SALT, bridgeInitCode(coreB));
+        address bridgeB = create2Address(BRIDGE_SALT, bridgeInitCode(second));
         assertGt(authorityB.code.length, 0);
         assertGt(coreB.code.length, 0);
         assertGt(bridgeB.code.length, 0);

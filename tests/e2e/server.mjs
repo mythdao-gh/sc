@@ -57,7 +57,7 @@ async function deployModularProfile(walletClient, publicClient, account) {
     walletClient, publicClient, loadArtifact("ModularTokenCore"), [authority, account.address, "GoatCoin", "GOAT"],
   );
   const bridge = await deployArtifact(
-    walletClient, publicClient, loadArtifact("ERC7786BridgeModule"), [core],
+    walletClient, publicClient, loadArtifact("ERC7786BridgeModule"), [account.address, []],
   );
   const nullAuthority = await deployArtifact(
     walletClient, publicClient, loadArtifact("NullAuthority"),

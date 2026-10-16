@@ -448,11 +448,17 @@ async function buildGasPayment(
     throw new Error("The link gateway for that chain is not the Axelar adapter; gas prepayment is unavailable.");
   }
 
-  // Mirrors BridgeFungible._crosschainTransfer: abi.encode(senderIA, addrBytes20, amount)
-  const tokenPayload = encodeAbiParameters(
-    [{ type: "bytes" }, { type: "bytes" }, { type: "uint256" }],
-    [formatEvmV1(chainId, from), recipient, amount],
-  );
+  // Mirrors BridgeFungible._crosschainTransfer for the legacy monolith, and the
+  // multi-tenant bridge's extended payload (core appended) for modular cores.
+  const tokenPayload = topology === "modular"
+    ? encodeAbiParameters(
+        [{ type: "bytes" }, { type: "bytes" }, { type: "uint256" }, { type: "address" }],
+        [formatEvmV1(chainId, from), recipient, amount, requireContractAddress()],
+      )
+    : encodeAbiParameters(
+        [{ type: "bytes" }, { type: "bytes" }, { type: "uint256" }],
+        [formatEvmV1(chainId, from), recipient, amount],
+      );
   // Mirrors AxelarGatewayAdapter.sendMessage: abi.encode(senderIA, recipientIA, tokenPayload)
   const payload = encodeAbiParameters(
     [{ type: "bytes" }, { type: "bytes" }, { type: "bytes" }],
@@ -1534,7 +1540,9 @@ function attachPublicHandlers(): void {
         gas = { payment: await buildGasPayment(destChainId, sender, to, recipient, amount), gasEth: getOptionalInput(form, "gasAmount") };
       }
       const sent = await runTransaction(form, "Cross-chain transfer", () =>
-        topology === "modular" ? writeBridge("crosschainTransfer", [to, amount]) : writeContract("crosschainTransfer", [to, amount]),
+        topology === "modular"
+          ? writeBridge("crosschainTransfer", [requireContractAddress(), to, amount])
+          : writeContract("crosschainTransfer", [to, amount]),
       );
       if (sent && gas) {
         await runTransaction(form, "Destination gas payment", () => submitGasPayment(gas!.payment, gas!.gasEth));
@@ -1562,7 +1570,7 @@ function attachPublicHandlers(): void {
       }
       const sent = await runTransaction(form, "Cross-chain transfer from", () =>
         topology === "modular"
-          ? writeBridge("crosschainTransferFrom", [from, to, amount])
+          ? writeBridge("crosschainTransferFrom", [requireContractAddress(), from, to, amount])
           : writeContract("crosschainTransferFrom", [from, to, amount]),
       );
       if (sent && gas) {

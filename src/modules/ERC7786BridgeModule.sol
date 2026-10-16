@@ -1,81 +1,93 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.26;
 
-import {BridgeFungible} from "openzeppelin-contracts/contracts/crosschain/bridges/abstract/BridgeFungible.sol";
 import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {ModuleCapabilities} from "../interfaces/IModule.sol";
 import {IBridgeCore} from "../interfaces/IBridgeCore.sol";
 
-/// @notice Cross-chain transport as a module: gateway links, ERC-7930 encoding, message
-///         authorization, and replay protection live here; the core only sees capability-
-///         scoped mint and burn calls. Payload semantics match the legacy monolith exactly.
-contract ERC7786BridgeModule is BridgeFungible {
-    error InvalidCore();
+/// @notice Multi-tenant ERC-7786 bridge: not bound to any core. Sends name their core
+///         explicitly; received messages carry the target core in the payload, and each
+///         core's own module registry authorizes (or rejects) the bridge's mint/burn.
+///         The bridge keeps no per-core registry at all. Link configuration is bridge
+///         infrastructure owned by its operator, shared by every tenant.
+contract ERC7786BridgeModule is CrosschainLinked {
+    error InvalidOperator();
     error BridgeUnauthorized(address caller);
     error MessageAlreadyProcessed(address gateway, bytes32 receiveId);
+    error CrosschainFungibleEmptyAddress();
 
-    IBridgeCore public immutable core;
+    /// @dev Mirrors BridgeFungible's events, with the tenant core made explicit.
+    event CrosschainFungibleTransferSent(
+        bytes32 indexed sendId, address indexed core, address indexed from, bytes to, uint256 amount
+    );
+    event CrosschainFungibleTransferReceived(
+        bytes32 indexed receiveId, address indexed core, bytes from, address to, uint256 amount
+    );
+
+    address public immutable operator;
 
     /// @dev Local replay guard on top of the ERC-7786 gateway's own uniqueness guarantee.
     mapping(bytes32 key => bool used) public processedMessages;
 
-    constructor(IBridgeCore core_) CrosschainLinked(new Link[](0)) {
-        if (address(core_).code.length == 0) revert InvalidCore();
-        core = core_;
+    constructor(address operator_, Link[] memory links) CrosschainLinked(links) {
+        if (operator_ == address(0)) revert InvalidOperator();
+        operator = operator_;
     }
 
     function moduleCapabilities() external pure returns (uint256) {
         return ModuleCapabilities.MINT_BURN;
     }
 
-    /// @notice Link configuration stays authority-gated through the core's authority
-    ///         module, so multisig, governance, and permissionless modes all apply here.
+    /// @notice Links are shared infrastructure for all tenants; only the bridge operator
+    ///         (its first deployer) may point them at gateways.
     function addChain(address gateway, uint256 chainId) external {
-        if (!core.authority().isAuthorized(address(core), msg.sender, msg.sig)) revert BridgeUnauthorized(msg.sender);
+        if (msg.sender != operator) revert BridgeUnauthorized(msg.sender);
         _setLink(gateway, InteroperableAddress.formatEvmV1(chainId, address(this)), true);
     }
 
-    /// @dev Allowance-based variant of {crosschainTransfer}; matches the legacy monolith.
-    function crosschainTransferFrom(address from, bytes memory to, uint256 amount) external returns (bytes32) {
-        core.moduleBurnFrom(from, amount);
-        return _sendAfterBurn(from, to, amount);
+    function crosschainTransfer(address core, bytes memory to, uint256 amount) external returns (bytes32) {
+        IBridgeCore(core).moduleBurn(msg.sender, amount);
+        return _send(core, msg.sender, to, amount);
     }
 
-    function _crosschainTransfer(address from, bytes memory to, uint256 amount) internal override returns (bytes32) {
-        _onSend(from, amount);
-        return _sendAfterBurn(from, to, amount);
+    /// @dev Allowance-based variant; matches the legacy monolith's crosschainTransferFrom.
+    function crosschainTransferFrom(address core, address from, bytes memory to, uint256 amount)
+        external
+        returns (bytes32)
+    {
+        IBridgeCore(core).moduleBurnFrom(from, amount);
+        return _send(core, from, to, amount);
     }
 
-    /// @dev BridgeFungible._crosschainTransfer with the burn factored out for reuse.
-    function _sendAfterBurn(address from, bytes memory to, uint256 amount) internal returns (bytes32 sendId) {
+    /// @dev Same message semantics as BridgeFungible._crosschainTransfer, extended with
+    ///      the tenant core so the remote bridge can dispatch without any registry.
+    function _send(address core, address from, bytes memory to, uint256 amount) internal returns (bytes32 sendId) {
         (bytes2 chainType, bytes memory chainReference, bytes memory addr) = InteroperableAddress.parseV1(to);
         require(addr.length > 0, CrosschainFungibleEmptyAddress());
 
         sendId = _sendMessageToCounterpart(
             InteroperableAddress.formatV1(chainType, chainReference, hex""),
-            abi.encode(InteroperableAddress.formatEvmV1(block.chainid, from), addr, amount),
+            abi.encode(InteroperableAddress.formatEvmV1(block.chainid, from), addr, amount, core),
             new bytes[](0)
         );
 
-        emit CrosschainFungibleTransferSent(sendId, from, to, amount);
+        emit CrosschainFungibleTransferSent(sendId, core, from, to, amount);
     }
 
-    function _onSend(address from, uint256 amount) internal override {
-        core.moduleBurn(from, amount);
-    }
-
-    function _onReceive(address to, uint256 amount) internal override {
-        core.moduleMint(to, amount);
-    }
-
-    function _processMessage(address gateway, bytes32 receiveId, bytes calldata sender, bytes calldata payload)
+    function _processMessage(address gateway, bytes32 receiveId, bytes calldata, bytes calldata payload)
         internal
         override
     {
         bytes32 key = keccak256(abi.encode(gateway, receiveId));
         if (processedMessages[key]) revert MessageAlreadyProcessed(gateway, receiveId);
         processedMessages[key] = true;
-        super._processMessage(gateway, receiveId, sender, payload);
+
+        (bytes memory from, bytes memory toEvm, uint256 amount, address core) =
+            abi.decode(payload, (bytes, bytes, uint256, address));
+        address to = address(bytes20(toEvm));
+        IBridgeCore(core).moduleMint(to, amount);
+
+        emit CrosschainFungibleTransferReceived(receiveId, core, from, to, amount);
     }
 }
