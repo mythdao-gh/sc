@@ -140,7 +140,7 @@ contract DeployModularScript is Script {
         address deployer = vm.envAddress("DEPLOYER");
         string memory profile = vm.envOr("PROFILE", string("full"));
         bool minimal = keccak256(bytes(profile)) == keccak256("minimal");
-        bool adapterOnly = keccak256(bytes(profile)) == keccak256("adapter");
+        bool infraOnly = keccak256(bytes(profile)) == keccak256("infra");
         bool finalize = vm.envOr("FINALIZE", false);
         bool renounce = vm.envOr("RENOUNCE", false);
         string memory name = vm.envOr("TOKEN_NAME", string("GoatCoin"));
@@ -151,12 +151,17 @@ contract DeployModularScript is Script {
 
         vm.startBroadcast(deployer);
 
-        if (adapterOnly) {
-            // Bootstrap only the shared Axelar adapter: canonical address plus the global
-            // chain-equivalence and remote-gateway registrations. Other projects reuse it
-            // via ADAPTER_ADDRESS without paying for deployment or registration again.
+        if (infraOnly) {
+            // Bootstrap the shared infrastructure once per chain: the multi-tenant
+            // authority and null authority, the Axelar adapter (with its global
+            // registrations), and the multi-tenant bridge (with its links). Other
+            // projects then deploy only their core, via ADAPTER_ADDRESS/BRIDGE_ADDRESS.
+            address infraAuthority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode());
+            address infraNull = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
             AxelarGatewayAdapter sharedAdapter =
                 AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+            ERC7786BridgeModule sharedBridge =
+                ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(deployer)));
             for (uint256 i = 0; i < all.length; ++i) {
                 ChainConfig memory remote = all[i];
                 if (remote.chainId == block.chainid) continue;
@@ -176,9 +181,20 @@ contract DeployModularScript is Script {
                         InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
                     );
                 }
+                bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
+                try sharedBridge.getLink(chainOnly) returns (address gateway, bytes memory) {
+                    if (gateway != address(sharedAdapter)) {
+                        sharedBridge.addChain(address(sharedAdapter), remote.chainId);
+                    }
+                } catch {
+                    sharedBridge.addChain(address(sharedAdapter), remote.chainId);
+                }
             }
             vm.stopBroadcast();
+            console.log("authority:", infraAuthority);
+            console.log("nullAuthority:", infraNull);
             console.log("adapter:", address(sharedAdapter));
+            console.log("bridge:", address(sharedBridge));
             return;
         }
 

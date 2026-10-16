@@ -44,6 +44,8 @@ Authorization in the modular core is itself a module ([`IAuthorityModule`](src/i
 
 Cross-chain transport is a module too: [`ERC7786BridgeModule`](src/modules/ERC7786BridgeModule.sol) owns gateway links, ERC-7930 payloads, message authorization, and replay protection, and mints/burns only through the `MINT_BURN` capability.
 
+All modules are multi-tenant: they carry no per-core binding, so one deployment serves many coins. The authority keeps an owner per core (claimed by the core at construction), the bridge dispatches per-core (sends name the core; receives carry it in the payload), and the position module accounts shares per (core, asset). A second project can deploy only its core and reuse the canonical authority, bridge, and adapter — see the "shared modules" column in the gas report.
+
 ### Modular deployment
 
 [`script/DeployModular.s.sol`](script/DeployModular.s.sol) deploys the full topology deterministically via CreateX (authority, core, bridge, Axelar adapter) with the salts documented in the script; `PROFILE=minimal` deploys only authority + core. Positions and the bridge register before the optional handoff flags:
@@ -60,7 +62,7 @@ DEPLOYER=0x… FINALIZE=1 RENOUNCE=1 forge script script/DeployModular.s.sol --b
 
 [`estimate-gas.sh`](estimate-gas.sh) measures initial deployment and reuse costs on fresh forks of all four chains and writes the durable report to [`research/deploy-gas-costs.md`](research/deploy-gas-costs.md) plus machine-readable `public/deploy-gas.json` (which the deploy panel displays when present). It covers legacy fresh/reuse, modular full fresh/reuse, the finalize+renounce handoff, and the minimal modular profile; both deploy scripts are idempotent, so the reuse runs measure exactly what re-running costs (zero). After the handoff, permissionless reuse costs no deployment gas at all.
 
-Headline figures (gas is stable across runs; native/USD costs vary with gas price — the report has both): legacy ≈5.35M gas/chain, modular full ≈7.84M gas/chain, modular minimal ≈3.25M gas/chain, handoff ≈69k gas, module-level reuse sharing the canonical Axelar adapter ≈5.24M gas/chain (−33%), and permissionless reuse after the handoff = 0.
+Headline figures (gas is stable across runs; native/USD costs vary with gas price — the report has both): legacy ≈5.35M gas/chain, modular full ≈8.03M gas/chain, modular minimal ≈3.53M gas/chain, handoff ≈75k gas, module-level reuse sharing the canonical authority/bridge/adapter ≈3.33M gas/chain (−59%), and permissionless reuse after the handoff = 0.
 
 ## Deployment
 

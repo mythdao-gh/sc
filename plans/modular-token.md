@@ -208,3 +208,5 @@ binding; the core becomes a parameter.
 
 **Phases**: 6a authority unbind, 6b bridge unbind, 6c position unbind, 6d deploy/estimator/UI
 refresh. Each commits separately.
+
+**Status**: landed (`295615e`, `8486a76`, `8206822`, plus the 6d estimator/report refresh).

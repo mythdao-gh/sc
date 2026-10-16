@@ -9,8 +9,9 @@
 #   modular reuse     the same script again (registration-only)
 #   modular handoff   FINALIZE=1 RENOUNCE=1 (the permissionless handoff cost)
 #   modular minimal   PROFILE=minimal on an untouched fork
-#   modular shared    a SECOND deployer's core + authority + bridge, sharing the
-#                     canonical Axelar adapter (ADAPTER_ADDRESS) — module-level reuse
+#   modular shared    a SECOND deployer deploying ONLY their core (plus registration
+#                     and margins): authority, bridge, and adapter are all shared with
+#                     the existing deployment (ADAPTER_ADDRESS + BRIDGE_ADDRESS)
 #
 # After the handoff, a permissionless deployment can be REUSED by anyone at zero
 # deployment cost; the "permissionless reuse" saving equals the full fresh cost.
@@ -200,7 +201,7 @@ REPORT_DATE=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
   echo "Measured: $REPORT_DATE — exact gas from broadcast receipts on fresh anvil forks."
   [[ -n "$ETH_PRICE_USD" ]] && echo "ETH price: \$${ETH_PRICE_USD}"
   echo
-  echo "| chain | legacy fresh | legacy reuse | modular fresh | modular reuse | handoff | minimal fresh | shared adapter |"
+  echo "| chain | legacy fresh | legacy reuse | modular fresh | modular reuse | handoff | minimal fresh | shared modules |"
   echo "|---|---|---|---|---|---|---|---|"
 } | tee "$SAVE"
 
@@ -225,16 +226,20 @@ for cfg in "${CHAINS[@]}"; do
   read -r handoff_gas handoff_cost < <(run_script "$name-handoff" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" FINALIZE=1 RENOUNCE=1) || true
   stop_fork
 
-  # --- shared adapter: a second deployer on a fresh fork bootstraps only the canonical
-  # adapter, then deploys authority + core + bridge against it. A separate fork avoids
-  # the forked-state cache edges that reused forks hit when deploying new accounts.
+  # --- shared modules: on a fresh fork, bootstrap the shared infrastructure (authority,
+  # null authority, adapter, bridge) once, then a second deployer deploys only the core.
+  # A separate fork avoids the forked-state cache edges reused forks hit on new accounts.
   start_fork "$url" "$id" || { echo "$name: fork failed" >&2; continue; }
-  run_script "$name-adapter" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" PROFILE=adapter >/dev/null || true
-  shared_adapter=$(grep -oE "adapter: 0x[0-9a-fA-F]{40}" "/tmp/estimate-$name-adapter.log" 2>/dev/null | tail -1 | cut -d' ' -f2)
+  run_script "$name-infra" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" PROFILE=infra >/dev/null || true
+  shared_adapter=$(grep -oE "adapter: 0x[0-9a-fA-F]{40}" "/tmp/estimate-$name-infra.log" 2>/dev/null | tail -1 | cut -d' ' -f2)
+  shared_bridge=$(grep -oE "bridge: 0x[0-9a-fA-F]{40}" "/tmp/estimate-$name-infra.log" 2>/dev/null | tail -1 | cut -d' ' -f2)
   shared_gas=0; shared_cost=0
-  if [[ -n "$shared_adapter" ]]; then
+  if [[ -n "$shared_adapter" && -n "$shared_bridge" ]]; then
+    # Only the core (plus its module registration and margins) is deployed; every
+    # module — authority, bridge, adapter — is shared with the existing deployment.
     read -r shared_gas shared_cost < <(run_script "$name-shared" "script/DeployModular.s.sol" "$id" "$DEPLOYER2_KEY" \
-      DEPLOYER="$DEPLOYER2" TOKEN_NAME=CopyCoin TOKEN_SYMBOL=COPY ADAPTER_ADDRESS="$shared_adapter") || true
+      DEPLOYER="$DEPLOYER2" TOKEN_NAME=CopyCoin TOKEN_SYMBOL=COPY \
+      ADAPTER_ADDRESS="$shared_adapter" BRIDGE_ADDRESS="$shared_bridge") || true
   fi
   stop_fork
 
@@ -264,8 +269,8 @@ done
   echo
   echo "Each cell is gas used · native cost (ETH on all four chains) · USD at the measured ETH price."
   echo "\"reuse\" re-runs the same script where the topology already exists: zero transactions remain."
-  echo "\"shared adapter\" is a second deployer's authority + core + bridge reusing the canonical"
-  echo "Axelar adapter (ADAPTER_ADDRESS): it skips the adapter deploy and its one-time registrations."
+  echo "\"shared modules\" is a second deployer deploying ONLY their core: the authority,"
+  echo "bridge, and adapter are shared with the existing deployment (ADAPTER_ADDRESS + BRIDGE_ADDRESS)."
   echo "\"handoff\" is the one-time FINALIZE+RENOUNCE cost that makes the deployment permissionless."
   echo "After the handoff, permissionless reuse costs 0 deployment gas — the saving equals the"
   echo "entire fresh-deploy cost for every subsequent user of the same deployment."

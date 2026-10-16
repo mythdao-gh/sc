@@ -40,9 +40,10 @@ contract DeployModularForkTest is Test, DeployModularScript {
         assertEq(coreView.name(), "GoatCoin");
     }
 
-    /// @notice A second deployer can reuse the canonical Axelar adapter: the override
-    /// deploys only authority + core + bridge and never touches adapter registration.
-    function test_fork_sharedAdapterReuse() public {
+    /// @notice A second deployer reuses every shared module: the overrides deploy only
+    /// their core (plus its registration and margins); authority, bridge, and adapter
+    /// are all shared with the existing deployment.
+    function test_fork_sharedModuleReuse() public {
         address second = address(0xCAFE);
         vm.deal(DEPLOYER, 100 ether);
         vm.deal(second, 100 ether);
@@ -52,28 +53,38 @@ contract DeployModularForkTest is Test, DeployModularScript {
         vm.setEnv("DEPLOYER", vm.toString(DEPLOYER));
         run();
         address canonicalAdapter = adapterAddressFor(currentChain(), DEPLOYER);
+        address canonicalBridge = create2Address(BRIDGE_SALT, bridgeInitCode(DEPLOYER));
+        address canonicalAuthority = create2Address(AUTHORITY_SALT, authorityInitCode());
         assertGt(canonicalAdapter.code.length, 0, "canonical adapter not deployed");
+        assertGt(canonicalBridge.code.length, 0, "canonical bridge not deployed");
 
         vm.setEnv("DEPLOYER", vm.toString(second));
         vm.setEnv("TOKEN_NAME", "CopyCoin");
         vm.setEnv("TOKEN_SYMBOL", "COPY");
         vm.setEnv("ADAPTER_ADDRESS", vm.toString(canonicalAdapter));
+        vm.setEnv("BRIDGE_ADDRESS", vm.toString(canonicalBridge));
         run();
 
-        // The second deployer's authority, core, and bridge exist; no second adapter.
+        // Only the second core was deployed; every module address is the shared one.
+        address coreB = create2Address(CORE_SALT, coreInitCode(canonicalAuthority, second, "CopyCoin", "COPY"));
+        assertGt(coreB.code.length, 0, "second core not deployed");
         address authorityB = create2Address(AUTHORITY_SALT, authorityInitCode());
-        address coreB = create2Address(CORE_SALT, coreInitCode(authorityB, second, "CopyCoin", "COPY"));
-        address bridgeB = create2Address(BRIDGE_SALT, bridgeInitCode(second));
-        assertGt(authorityB.code.length, 0);
-        assertGt(coreB.code.length, 0);
-        assertGt(bridgeB.code.length, 0);
+        assertEq(authorityB, canonicalAuthority, "authority must be shared, not redeployed");
         address adapterB = adapterAddressFor(currentChain(), second);
         assertEq(adapterB.code.length, 0, "override must not deploy a second adapter");
+        address bridgeB = create2Address(BRIDGE_SALT, bridgeInitCode(second));
+        assertEq(bridgeB.code.length, 0, "override must not deploy a second bridge");
 
-        // The new bridge links to the shared canonical adapter for remote chains.
-        (address gateway,) = BridgeView(bridgeB).getLink(InteroperableAddress.formatEvmV1(10));
+        // The shared bridge already links the canonical adapter, and the second core
+        // registered the shared bridge.
+        (address gateway,) = BridgeView(canonicalBridge).getLink(InteroperableAddress.formatEvmV1(10));
         assertEq(gateway, canonicalAdapter);
+        assertEq(CoreView(coreB).moduleCapabilities(canonicalBridge), 2);
     }
+}
+
+interface CoreView {
+    function moduleCapabilities(address module) external view returns (uint256);
 }
 
 interface BridgeView {
