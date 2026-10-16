@@ -51,7 +51,7 @@ async function sendAndWait(walletClient, publicClient, call) {
 
 async function deployModularProfile(walletClient, publicClient, account) {
   const authority = await deployArtifact(
-    walletClient, publicClient, loadArtifact("OwnedAuthority"), [account.address],
+    walletClient, publicClient, loadArtifact("OwnedAuthority"),
   );
   const core = await deployArtifact(
     walletClient, publicClient, loadArtifact("ModularTokenCore"), [authority, account.address, "GoatCoin", "GOAT"],

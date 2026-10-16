@@ -20,7 +20,7 @@ contract ERC7786BridgeModuleTest is Test {
     MockGateway internal gateway;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
         bridge = new ERC7786BridgeModule(token);
         gateway = new MockGateway();
         token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
@@ -129,13 +129,13 @@ contract ERC7786BridgeModuleTest is Test {
     }
 
     function test_addChainDiesWithRenunciation() public {
-        token.setAuthority(IAuthorityModule(address(new NullAuthority())));
+        token.setAuthority(IAuthorityModule(address(new NullAuthority())), "");
         vm.expectRevert();
         bridge.addChain(address(gateway), 3);
     }
 
     function test_unregisteredBridgeCannotMint() public {
-        ModularTokenCore bare = new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "X", "X");
+        ModularTokenCore bare = new ModularTokenCore(new OwnedAuthority(), address(this), "X", "X");
         ERC7786BridgeModule orphan = new ERC7786BridgeModule(bare);
         MockGateway orphanGateway = new MockGateway();
         orphan.addChain(address(orphanGateway), REMOTE_CHAIN_ID);

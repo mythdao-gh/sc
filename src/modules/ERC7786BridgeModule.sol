@@ -32,7 +32,7 @@ contract ERC7786BridgeModule is BridgeFungible {
     /// @notice Link configuration stays authority-gated through the core's authority
     ///         module, so multisig, governance, and permissionless modes all apply here.
     function addChain(address gateway, uint256 chainId) external {
-        if (!core.authority().isAuthorized(msg.sender, msg.sig)) revert BridgeUnauthorized(msg.sender);
+        if (!core.authority().isAuthorized(address(core), msg.sender, msg.sig)) revert BridgeUnauthorized(msg.sender);
         _setLink(gateway, InteroperableAddress.formatEvmV1(chainId, address(this)), true);
     }
 

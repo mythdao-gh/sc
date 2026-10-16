@@ -5,7 +5,7 @@ import {ERC20} from "openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol";
-import {IAuthorityModule} from "../interfaces/IAuthorityModule.sol";
+import {IAuthorityModule, IAuthorityClaimable} from "../interfaces/IAuthorityModule.sol";
 import {IBridgeCore} from "../interfaces/IBridgeCore.sol";
 import {IModule, ModuleCapabilities} from "../interfaces/IModule.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
@@ -66,6 +66,10 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         if (initialHolder == address(0)) revert InvalidAddress();
         authority = authority_;
         feeRecipient = initialHolder;
+        // Multi-tenant authorities (e.g. OwnedAuthority) learn their per-core owner here.
+        // The claim is keyed by msg.sender, so it is safe even before our code exists;
+        // authorities without a claim hook simply ignore the call.
+        try IAuthorityClaimable(address(authority_)).claim(abi.encode(initialHolder)) {} catch {}
         _mint(initialHolder, 1_000_000_000_000_000_000);
     }
 
@@ -75,17 +79,21 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     }
 
     function _checkAuthority() internal view {
-        if (!authority.isAuthorized(msg.sender, msg.sig)) revert AuthorityUnauthorized(msg.sender);
+        if (!authority.isAuthorized(address(this), msg.sender, msg.sig)) revert AuthorityUnauthorized(msg.sender);
     }
 
     function positionModuleCount() external view returns (uint256) {
         return positionModules.length;
     }
 
-    function setAuthority(IAuthorityModule next) external onlyAuthority {
+    /// @param data arbitrary bootstrap payload for the new authority module, claimed
+    ///        atomically so the core can never be stranded on an unconfigured authority.
+    ///        OwnedAuthority expects abi.encode(owner); NullAuthority ignores it.
+    function setAuthority(IAuthorityModule next, bytes calldata data) external onlyAuthority {
         if (address(next).code.length == 0) revert InvalidAuthority();
         emit AuthorityUpdated(authority, next);
         authority = next;
+        try IAuthorityClaimable(address(next)).claim(data) {} catch {}
     }
 
     function setFeeRecipient(address next) external onlyAuthority {

@@ -288,7 +288,10 @@ export const modularCoreAbi = [
     type: "function",
     name: "setAuthority",
     stateMutability: "nonpayable",
-    inputs: [{ name: "next", type: "address" }],
+    inputs: [
+      { name: "next", type: "address" },
+      { name: "data", type: "bytes" },
+    ],
     outputs: [],
   },
   {
@@ -378,6 +381,7 @@ export const authorityAbi = [
     name: "isAuthorized",
     stateMutability: "view",
     inputs: [
+      { name: "core", type: "address" },
       { name: "caller", type: "address" },
       { name: "selector", type: "bytes4" },
     ],
@@ -385,9 +389,9 @@ export const authorityAbi = [
   },
   {
     type: "function",
-    name: "owner",
+    name: "ownerOf",
     stateMutability: "view",
-    inputs: [],
+    inputs: [{ name: "core", type: "address" }],
     outputs: [{ name: "", type: "address" }],
   },
 ] as const satisfies Abi;

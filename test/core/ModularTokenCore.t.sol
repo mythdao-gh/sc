@@ -31,7 +31,7 @@ contract ModularTokenCoreTest is Test {
     MintBurnModule internal bridge;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
         bridge = new MintBurnModule();
@@ -120,8 +120,7 @@ contract ModularTokenCoreTest is Test {
 
     function test_withdrawRevertsWhenTransferIsShort() public {
         ShortTransferToken shorty = new ShortTransferToken();
-        ModularTokenCore shortToken =
-            new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "Short", "SHORT");
+        ModularTokenCore shortToken = new ModularTokenCore(new OwnedAuthority(), address(this), "Short", "SHORT");
         MockPositionModule shortPosition = new MockPositionModule(shorty);
         shortToken.registerPositionModule(shorty, shortPosition);
         shorty.mint(address(shortToken), 10 ether);

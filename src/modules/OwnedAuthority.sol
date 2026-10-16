@@ -3,20 +3,30 @@ pragma solidity ^0.8.26;
 
 import {IAuthorityModule} from "../interfaces/IAuthorityModule.sol";
 
-/// @notice Authority adapter that authorizes exactly one account. The account can be
-///         an EOA, a multisig, or any contract; rotation happens at the core through
-///         `setAuthority`, so this module stays immutable.
+/// @notice Multi-tenant authority adapter: one deployment serves many cores, each with
+///         its own owner (EOA, multisig, or contract). A core claims its owner slot at
+///         construction; the claim is keyed by msg.sender, so a deterministic address
+///         cannot be front-run by another caller.
 contract OwnedAuthority is IAuthorityModule {
     error InvalidOwner();
+    error CoreAlreadyClaimed(address core);
+    error CoreNotClaimed(address core);
 
-    address public immutable owner;
+    mapping(address core => address owner) public ownerOf;
 
-    constructor(address owner_) {
+    /// @dev Called by a core during construction or rotation (the caller IS the core's
+    ///      address, even before the code is stored, because CREATE/CREATE2 fixes it
+    ///      upfront). The payload is abi-encoded with the owner address.
+    function claim(bytes calldata data) external {
+        address owner_ = data.length == 0 ? address(0) : abi.decode(data, (address));
         if (owner_ == address(0)) revert InvalidOwner();
-        owner = owner_;
+        if (ownerOf[msg.sender] != address(0)) revert CoreAlreadyClaimed(msg.sender);
+        ownerOf[msg.sender] = owner_;
     }
 
-    function isAuthorized(address caller, bytes4) external view returns (bool) {
+    function isAuthorized(address core, address caller, bytes4) external view returns (bool) {
+        address owner = ownerOf[core];
+        if (owner == address(0)) revert CoreNotClaimed(core);
         return caller == owner;
     }
 }

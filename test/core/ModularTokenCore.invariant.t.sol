@@ -146,7 +146,7 @@ contract ModularTokenCoreInvariantTest is Test {
     ModularTokenInvariantHandler internal handler;
 
     function setUp() public {
-        authority = new OwnedAuthority(address(this));
+        authority = new OwnedAuthority();
         token = new ModularTokenCore(authority, address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);

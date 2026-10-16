@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.26;
 
-/// @notice Authorization seam for the modular token core. The core delegates every
-///         administrative decision to this module, so ownership can be an EOA, a
-///         multisig, a governance contract, or a null module for permissionless mode.
+/// @notice Authorization seam for the modular token core. One authority module can serve
+///         many cores: every check names the core explicitly, so the module is shared
+///         infrastructure rather than per-deployment state.
 interface IAuthorityModule {
-    /// @return True when `caller` may invoke the core function identified by `selector`.
-    function isAuthorized(address caller, bytes4 selector) external view returns (bool);
+    /// @return True when `caller` may invoke the core function identified by `selector`
+    ///         on behalf of `core`.
+    function isAuthorized(address core, address caller, bytes4 selector) external view returns (bool);
+}
+
+/// @notice Optional bootstrap hook: a core calls this from its constructor (and during
+///         authority rotation) so a shared authority learns the core's initial
+///         configuration. Keyed by msg.sender (the core). The payload is arbitrary data:
+///         callers are already authenticated by the core, so each authority interprets it.
+interface IAuthorityClaimable {
+    function claim(bytes calldata data) external;
 }

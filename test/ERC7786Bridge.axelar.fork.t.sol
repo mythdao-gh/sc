@@ -36,8 +36,7 @@ contract ERC7786BridgeAxelarForkTest is Test {
 
     function test_fork_bridgeModuleRoutesThroughAxelarGateway() public {
         AxelarGatewayAdapter adapter = new AxelarGatewayAdapter(IAxelarGateway(AXELAR_GATEWAY_MAINNET), address(this));
-        ModularTokenCore token =
-            new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "GoatCoin", "GOAT");
+        ModularTokenCore token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
         ERC7786BridgeModule bridge = new ERC7786BridgeModule(token);
         token.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
 

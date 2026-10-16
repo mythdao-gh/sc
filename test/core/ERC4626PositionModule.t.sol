@@ -18,7 +18,7 @@ contract ERC4626PositionModuleTest is Test {
     ERC4626PositionModule internal position;
 
     function setUp() public {
-        token = new ModularTokenCore(new OwnedAuthority(address(this)), address(this), "GoatCoin", "GOAT");
+        token = new ModularTokenCore(new OwnedAuthority(), address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
         vault = new MockERC4626Vault(underlying);
         position = new ERC4626PositionModule(IERC4626(address(vault)));

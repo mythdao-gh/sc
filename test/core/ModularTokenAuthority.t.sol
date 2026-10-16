@@ -27,7 +27,7 @@ contract ModularTokenAuthorityTest is Test {
     MockPositionModule internal position;
 
     function setUp() public {
-        authority = new OwnedAuthority(address(this));
+        authority = new OwnedAuthority();
         nullAuthority = new NullAuthority();
         token = new ModularTokenCore(authority, address(this), "GoatCoin", "GOAT");
         underlying = new MockUnderlying();
@@ -60,21 +60,52 @@ contract ModularTokenAuthorityTest is Test {
         vm.expectRevert();
         token.finalizeModuleSet();
         vm.expectRevert();
-        token.setAuthority(nullAuthority);
+        token.setAuthority(nullAuthority, "");
         vm.stopPrank();
     }
 
     function test_multisigAuthorityOwnerCanAdminister() public {
-        OwnedAuthority multisigAuthority = new OwnedAuthority(MULTISIG);
+        OwnedAuthority multisigAuthority = new OwnedAuthority();
         ModularTokenCore multisigToken = new ModularTokenCore(multisigAuthority, MULTISIG, "GoatCoin", "GOAT");
         vm.prank(MULTISIG);
         multisigToken.addMargin(underlying, 3);
         assertEq(multisigToken.margin(underlying), 3);
     }
 
+    function test_sharedAuthorityIsolatesCoreOwners() public {
+        // One authority deployment serves both cores with different owners.
+        ModularTokenCore other = new ModularTokenCore(authority, ALICE, "Other", "OTHR");
+        assertEq(authority.ownerOf(address(token)), address(this));
+        assertEq(authority.ownerOf(address(other)), ALICE);
+
+        // Each owner administers only its own core.
+        vm.prank(ALICE);
+        other.addMargin(underlying, 5);
+        assertEq(other.margin(underlying), 5);
+        assertEq(token.margin(underlying), 0);
+
+        vm.prank(ALICE);
+        vm.expectRevert();
+        token.addMargin(underlying, 5);
+    }
+
+    function test_claimIsFirstWriteWins() public {
+        // The constructor already claimed this core; a second claim must fail.
+        vm.prank(address(token));
+        vm.expectRevert();
+        authority.claim(abi.encode(ALICE));
+    }
+
+    function test_unclaimedCoreIsLocked() public {
+        // An authority that never saw a claim for this core authorizes nothing.
+        OwnedAuthority fresh = new OwnedAuthority();
+        vm.expectRevert();
+        fresh.isAuthorized(address(token), address(this), bytes4(0xdeadbeef));
+    }
+
     function test_authorityRotationTransfersPower() public {
-        OwnedAuthority next = new OwnedAuthority(ALICE);
-        token.setAuthority(next);
+        OwnedAuthority next = new OwnedAuthority();
+        token.setAuthority(next, abi.encode(ALICE));
 
         vm.expectRevert();
         token.addMargin(underlying, 3);
@@ -85,9 +116,9 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_setAuthorityRejectsZeroAndEoa() public {
         vm.expectRevert();
-        token.setAuthority(IAuthorityModule(address(0)));
+        token.setAuthority(IAuthorityModule(address(0)), "");
         vm.expectRevert();
-        token.setAuthority(IAuthorityModule(ALICE));
+        token.setAuthority(IAuthorityModule(ALICE), "");
     }
 
     function test_finalizeFreezesModuleRegistration() public {
@@ -128,13 +159,13 @@ contract ModularTokenAuthorityTest is Test {
         underlying.mint(ALICE, 10 ether);
         token.finalizeModuleSet();
 
-        token.setAuthority(nullAuthority);
+        token.setAuthority(nullAuthority, "");
 
         // Authority-gated functions are dead, including further rotation.
         vm.expectRevert();
         token.addMargin(underlying, 1);
         vm.expectRevert();
-        token.setAuthority(authority);
+        token.setAuthority(authority, "");
         vm.expectRevert();
         token.setFeeRecipient(ALICE);
 
@@ -162,11 +193,11 @@ contract ModularTokenAuthorityTest is Test {
         vm.expectRevert();
         token.addMargin(underlying, 1);
         vm.expectRevert();
-        token.setAuthority(nullAuthority);
+        token.setAuthority(nullAuthority, "");
         vm.stopPrank();
 
         token.finalizeModuleSet();
-        token.setAuthority(nullAuthority);
+        token.setAuthority(nullAuthority, "");
 
         vm.startPrank(caller);
         vm.expectRevert();
@@ -187,7 +218,7 @@ contract ModularTokenAuthorityTest is Test {
 
         // Handoff: finalize the set, then renounce to the null authority.
         token.finalizeModuleSet();
-        token.setAuthority(nullAuthority);
+        token.setAuthority(nullAuthority, "");
         assertEq(address(token.authority()), address(nullAuthority));
 
         // Unrelated accounts run the permissionless mode.

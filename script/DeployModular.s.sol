@@ -246,7 +246,9 @@ contract DeployModularScript is Script {
         }
 
         if (finalize && !core.moduleSetFinalized()) core.finalizeModuleSet();
-        if (renounce && address(core.authority()) != nullAuthority) core.setAuthority(IAuthorityModule(nullAuthority));
+        if (renounce && address(core.authority()) != nullAuthority) {
+            core.setAuthority(IAuthorityModule(nullAuthority), "");
+        }
 
         vm.stopBroadcast();
         console.log("authority:", authority);

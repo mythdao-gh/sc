@@ -1335,13 +1335,13 @@ async function refreshContractState(): Promise<void> {
   if (chainAuthority) {
     const modularResults = await Promise.allSettled([
       client.readContract({ address, abi: modularCoreAbi, functionName: "moduleSetFinalized" }),
-      client.readContract({ address: chainAuthority, abi: authorityAbi, functionName: "owner" }),
+      client.readContract({ address: chainAuthority, abi: authorityAbi, functionName: "ownerOf", args: [address] }),
       account
         ? client.readContract({
             address: chainAuthority,
             abi: authorityAbi,
             functionName: "isAuthorized",
-            args: [account, ADD_MARGIN_SELECTOR],
+            args: [address, account, ADD_MARGIN_SELECTOR],
           })
         : Promise.resolve(false),
       discoverBridge(client, address),
@@ -1650,6 +1650,9 @@ function attachOwnerHandlers(): void {
     await runTransaction(form, "Set authority", () =>
       writeCall(requireContractAddress(), modularCoreAbi, "setAuthority", [
         parseAddress(getInput(form, "next"), "New authority module"),
+        // OwnedAuthority-style modules expect abi.encode(owner); the connected account is
+        // the sensible default. NullAuthority ignores the payload.
+        encodeAbiParameters([{ type: "address" }], [account ?? zeroAddress]),
       ]),
     );
   });
