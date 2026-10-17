@@ -79,7 +79,7 @@ DEPLOYER=0x… FINALIZE=1 RENOUNCE=1 forge script script/DeployModular.s.sol --b
 
 [`estimate-gas.sh`](estimate-gas.sh) measures initial deployment and reuse costs on fresh forks of all four chains and writes the durable report to [`research/deploy-gas-costs.md`](research/deploy-gas-costs.md) plus machine-readable `public/deploy-gas.json` (which the deploy panel displays when present). It covers legacy fresh/reuse, modular full fresh/reuse, the finalize+renounce handoff, and the minimal modular profile; both deploy scripts are idempotent, so the reuse runs measure exactly what re-running costs (zero). After the handoff, permissionless reuse costs no deployment gas at all.
 
-Headline figures (gas is stable across runs; native/USD costs vary with gas price — the report has both): legacy ≈6.57M gas/chain, modular full ≈9.58M gas/chain, modular minimal ≈5.06M gas/chain, handoff ≈85k gas, module-level reuse sharing the canonical authority/bridge/adapter ≈4.85M gas/chain (−49%), and permissionless reuse after the handoff = 0. All figures include the CREATE3 bootstrap proxy, so the user-facing token address is identical on every chain.
+Headline figures (gas is stable across runs; native/USD costs vary with gas price — the report has both): legacy ≈6.81M gas/chain, modular full ≈9.83M gas/chain, modular minimal ≈5.32M gas/chain, handoff ≈88k gas, module-level reuse sharing the canonical authority/bridge/adapter ≈5.10M gas/chain (−48%), and permissionless reuse after the handoff = 0. All figures include the primed forwarder (vanilla CREATE2 + prime), so the user-facing token address is identical on every chain.
 
 ## Deployment
 

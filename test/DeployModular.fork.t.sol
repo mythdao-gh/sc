@@ -67,6 +67,7 @@ contract DeployModularForkTest is Test, DeployModularScript {
         vm.setEnv("FINALIZE", "false");
         vm.setEnv("RENOUNCE", "false");
         run();
+        run(); // idempotent reuse run (matches the estimator's sequence)
         vm.setEnv("FINALIZE", "true");
         vm.setEnv("RENOUNCE", "true");
         run();
