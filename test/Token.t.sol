@@ -14,7 +14,7 @@ contract TokenTest is Test {
     MockUnderlying internal underlying;
 
     function setUp() public {
-        token = new Token(address(this), "Token", "TKN", address(0));
+        token = new Token(address(0), abi.encode(address(this), "Token", "TKN", address(0)));
         underlying = new MockUnderlying();
     }
 
@@ -245,7 +245,7 @@ contract TokenEthWrapTest is Test {
 
     function setUp() public {
         weth = new MockWETH();
-        token = new Token(address(this), "Token", "TKN", address(weth));
+        token = new Token(address(0), abi.encode(address(this), "Token", "TKN", address(weth)));
         token.addMargin(weth, 3);
         // Seed reserves so the exchange rate is defined.
         weth.deposit{value: 10 ether}();
@@ -295,7 +295,7 @@ contract TokenEthWrapTest is Test {
     }
 
     function test_ethPathsRevertWithoutWeth() public {
-        Token bare = new Token(address(this), "Bare", "BARE", address(0));
+        Token bare = new Token(address(0), abi.encode(address(this), "Bare", "BARE", address(0)));
         vm.expectRevert(Token.WethNotConfigured.selector);
         bare.depositEth{value: 1 ether}(ALICE);
         vm.expectRevert(Token.WethNotConfigured.selector);

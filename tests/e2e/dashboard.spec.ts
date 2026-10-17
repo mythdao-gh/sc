@@ -298,7 +298,10 @@ test("deploys a minimal modular profile from the browser wallet", async ({ page 
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [implAddress, "latest"] }),
   });
   const body = await response.json() as { result?: string };
-  expect(body.result?.toLowerCase()).toBe(artifact.deployedBytecode.object.toLowerCase());
+  // The impl runtime embeds its immutable trusted forwarder (the proxy); normalize it
+  // out before comparing against the artifact's zero-address placeholder.
+  const normalized = body.result?.toLowerCase().split(deployedAddress.slice(2).toLowerCase()).join("0".repeat(40));
+  expect(normalized).toBe(artifact.deployedBytecode.object.toLowerCase());
 
   await page.locator("#use-deployment-button").click();
   await expect(page.locator("#token-name")).toHaveText("Modular Test");
@@ -337,14 +340,20 @@ test("deploys from the browser wallet with Forge-identical bytecode", async ({ p
     return body.result ?? "";
   }
 
-  // Compare implementation bytecode (the proxy runtime embeds the immutable
-  // bootstrapper, so proxies differ per deployer by design).
+  // Compare implementation bytecode. The impl runtime embeds its immutable trusted
+  // forwarder address, so normalize it out of both sides before comparing (the
+  // forge artifact carries the zero-address placeholder).
   const browserImpl = await proxyImplementation(deployedAddress);
   const forgeImpl = await proxyImplementation(loadDeployment().address);
-  const browserCode = await rpc("eth_getCode", [browserImpl, "latest"]);
-  const forgeCode = await rpc("eth_getCode", [forgeImpl, "latest"]);
-  expect(browserCode.toLowerCase()).toBe(artifact.deployedBytecode.object.toLowerCase());
-  expect(browserCode.toLowerCase()).toBe(forgeCode.toLowerCase());
+  const browserCode = (await rpc("eth_getCode", [browserImpl, "latest"])).toLowerCase();
+  const forgeCode = (await rpc("eth_getCode", [forgeImpl, "latest"])).toLowerCase();
+  const artifactCode = artifact.deployedBytecode.object.toLowerCase();
+  const stripForwarder = (code: string, forwarder: string) =>
+    code.split(forwarder.slice(2).toLowerCase()).join("0".repeat(40));
+  const normalizedBrowser = stripForwarder(browserCode, deployedAddress);
+  const normalizedForge = stripForwarder(forgeCode, loadDeployment().address);
+  expect(normalizedBrowser).toBe(artifactCode);
+  expect(normalizedBrowser).toBe(normalizedForge);
 
   await page.locator("#use-deployment-button").click();
   await expect(page.locator("#contract-address")).toHaveText(deployedAddress);

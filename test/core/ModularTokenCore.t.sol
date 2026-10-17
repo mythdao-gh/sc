@@ -33,7 +33,8 @@ contract ModularTokenCoreTest is Test {
 
     function setUp() public {
         token = new ModularTokenCore(
-            new OwnedAuthority(), abi.encode(address(this)), address(this), "Token", "TKN", address(0)
+            address(0),
+            abi.encode(new OwnedAuthority(), abi.encode(address(this)), address(this), "Token", "TKN", address(0))
         );
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
@@ -117,7 +118,8 @@ contract ModularTokenCoreTest is Test {
     function test_withdrawRevertsWhenTransferIsShort() public {
         ShortTransferToken shorty = new ShortTransferToken();
         ModularTokenCore shortToken = new ModularTokenCore(
-            new OwnedAuthority(), abi.encode(address(this)), address(this), "Short", "SHORT", address(0)
+            address(0),
+            abi.encode(new OwnedAuthority(), abi.encode(address(this)), address(this), "Short", "SHORT", address(0))
         );
         MockPositionModule shortPosition = new MockPositionModule(shorty);
         shortToken.registerPositionModule(shorty, shortPosition);
@@ -149,7 +151,8 @@ contract ModularTokenCoreEthWrapTest is Test {
     function setUp() public {
         weth = new MockWETH();
         token = new ModularTokenCore(
-            new OwnedAuthority(), abi.encode(address(this)), address(this), "Token", "TKN", address(weth)
+            address(0),
+            abi.encode(new OwnedAuthority(), abi.encode(address(this)), address(this), "Token", "TKN", address(weth))
         );
         token.addMargin(weth, 3);
         weth.deposit{value: 10 ether}();
@@ -199,7 +202,8 @@ contract ModularTokenCoreEthWrapTest is Test {
 
     function test_ethPathsRevertWithoutWeth() public {
         ModularTokenCore bare = new ModularTokenCore(
-            new OwnedAuthority(), abi.encode(address(this)), address(this), "Bare", "BARE", address(0)
+            address(0),
+            abi.encode(new OwnedAuthority(), abi.encode(address(this)), address(this), "Bare", "BARE", address(0))
         );
         vm.expectRevert(ModularTokenCore.WethNotConfigured.selector);
         bare.depositEth{value: 1 ether}(ALICE);

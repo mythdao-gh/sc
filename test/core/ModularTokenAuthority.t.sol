@@ -31,19 +31,26 @@ contract ModularTokenAuthorityTest is Test {
     function setUp() public {
         authority = new OwnedAuthority();
         nullAuthority = new NullAuthority();
-        token = new ModularTokenCore(authority, abi.encode(address(this)), address(this), "Token", "TKN", address(0));
+        token = new ModularTokenCore(
+            address(0), abi.encode(authority, abi.encode(address(this)), address(this), "Token", "TKN", address(0))
+        );
         underlying = new MockUnderlying();
         position = new MockPositionModule(underlying);
     }
 
     function test_constructorRejectsEoaAuthority() public {
         vm.expectRevert();
-        new ModularTokenCore(IAuthorityModule(ALICE), abi.encode(address(this)), address(this), "X", "X", address(0));
+        new ModularTokenCore(
+            address(0),
+            abi.encode(IAuthorityModule(ALICE), abi.encode(address(this)), address(this), "X", "X", address(0))
+        );
     }
 
     function test_constructorRejectsZeroInitialHolder() public {
         vm.expectRevert();
-        new ModularTokenCore(authority, abi.encode(address(0)), address(0), "X", "X", address(0));
+        new ModularTokenCore(
+            address(0), abi.encode(authority, abi.encode(address(0)), address(0), "X", "X", address(0))
+        );
     }
 
     function test_initialSupplyAndFeeRecipientGoToInitialHolder() public view {
@@ -68,8 +75,9 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_multisigAuthorityOwnerCanAdminister() public {
         OwnedAuthority multisigAuthority = new OwnedAuthority();
-        ModularTokenCore multisigToken =
-            new ModularTokenCore(multisigAuthority, abi.encode(MULTISIG), MULTISIG, "Token", "TKN", address(0));
+        ModularTokenCore multisigToken = new ModularTokenCore(
+            address(0), abi.encode(multisigAuthority, abi.encode(MULTISIG), MULTISIG, "Token", "TKN", address(0))
+        );
         vm.prank(MULTISIG);
         multisigToken.addMargin(underlying, 3);
         assertEq(multisigToken.margin(underlying), 3);
@@ -77,7 +85,9 @@ contract ModularTokenAuthorityTest is Test {
 
     function test_sharedAuthorityIsolatesCoreOwners() public {
         // One authority deployment serves both cores with different owners.
-        ModularTokenCore other = new ModularTokenCore(authority, abi.encode(ALICE), ALICE, "Other", "OTHR", address(0));
+        ModularTokenCore other = new ModularTokenCore(
+            address(0), abi.encode(authority, abi.encode(ALICE), ALICE, "Other", "OTHR", address(0))
+        );
         assertEq(authority.ownerOf(address(token)), address(this));
         assertEq(authority.ownerOf(address(other)), ALICE);
 
@@ -149,7 +159,8 @@ contract ModularTokenAuthorityTest is Test {
 
         // A broken module (totalAssets reverts) cannot be locked in.
         ModularTokenCore sick = new ModularTokenCore(
-            new OwnedAuthority(), abi.encode(address(this)), address(this), "Sick", "SICK", address(0)
+            address(0),
+            abi.encode(new OwnedAuthority(), abi.encode(address(this)), address(this), "Sick", "SICK", address(0))
         );
         MockPositionModule broken = new MockPositionModule(underlying);
         sick.registerPositionModule(underlying, broken);
@@ -253,8 +264,10 @@ contract ModularTokenAuthorityTest is Test {
         RoleAuthority roles = new RoleAuthority();
         address[] memory ops = new address[](1);
         ops[0] = ALICE;
-        ModularTokenCore roleToken =
-            new ModularTokenCore(roles, abi.encode(address(this), ops), address(this), "RoleToken", "ROLE", address(0));
+        ModularTokenCore roleToken = new ModularTokenCore(
+            address(0),
+            abi.encode(roles, abi.encode(address(this), ops), address(this), "RoleToken", "ROLE", address(0))
+        );
         assertEq(roles.adminOf(address(roleToken)), address(this));
         assertTrue(roles.isOperator(address(roleToken), ALICE));
         // The operator is authorized immediately: the deployment started advanced.

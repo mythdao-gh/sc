@@ -54,32 +54,24 @@ async function deployModularProfile(walletClient, publicClient, account) {
   const authority = await deployArtifact(
     walletClient, publicClient, loadArtifact("OwnedAuthority"),
   );
-  // Implementation + bootstrap proxy, mirroring the production deploy scripts: the
-  // user-facing core address is the proxy, initialized in its own storage context.
-  const coreImpl = await deployArtifact(
-    walletClient, publicClient, loadArtifact("ModularTokenCore"),
-    [authority, encodeAbiParameters([{ type: "address" }], [account.address]), account.address, "Token", "TKN", weth],
-  );
-  const coreArtifact = loadArtifact("ModularTokenCore");
-  const proxyArtifact = loadArtifact("BootstrapProxy");
+  // Primed forwarder, mirroring the production deploy scripts: the proxy is primed
+  // with the chain/user configuration and CREATEs the implementation itself.
+  const proxyArtifact = loadArtifact("PrimedForwarder");
   const core = await deployArtifact(walletClient, publicClient, proxyArtifact, [account.address]);
+  const coreArtifact = loadArtifact("ModularTokenCore");
   await sendAndWait(walletClient, publicClient, {
     address: core,
     abi: proxyArtifact.abi,
-    functionName: "bootstrap",
+    functionName: "prime",
     args: [
-      coreImpl,
-      encodeFunctionData({
-        abi: coreArtifact.abi,
-        functionName: "initialize",
-        args: [encodeAbiParameters(
-          [
-            { type: "address" }, { type: "bytes" }, { type: "address" },
-            { type: "string" }, { type: "string" }, { type: "address" },
-          ],
-          [authority, encodeAbiParameters([{ type: "address" }], [account.address]), account.address, "Token", "TKN", weth],
-        )],
-      }),
+      coreArtifact.bytecode.object,
+      encodeAbiParameters(
+        [
+          { type: "address" }, { type: "bytes" }, { type: "address" },
+          { type: "string" }, { type: "string" }, { type: "address" },
+        ],
+        [authority, encodeAbiParameters([{ type: "address" }], [account.address]), account.address, "Token", "TKN", weth],
+      ),
     ],
   });
   const bridge = await deployArtifact(
@@ -113,11 +105,15 @@ async function deployModularProfile(walletClient, publicClient, account) {
     address: core, abi: coreArtifact.abi, functionName: "addMargin", args: [underlying, 3n],
   });
 
-  // Seed idle reserves, then move half into the vault.
+  // Seed idle reserves at the IMPLEMENTATION (the forwarder proxy holds no funds),
+  // then move half into the vault.
   const underlyingArtifact = loadArtifact("MockUnderlying");
+  const coreImpl = await publicClient.readContract({
+    address: core, abi: proxyArtifact.abi, functionName: "implementation",
+  });
   await sendAndWait(walletClient, publicClient, {
     address: underlying, abi: underlyingArtifact.abi, functionName: "mint",
-    args: [core, 10000000000000000000n],
+    args: [coreImpl, 10000000000000000000n],
   });
   await sendAndWait(walletClient, publicClient, {
     address: core, abi: coreArtifact.abi, functionName: "allocate", args: [underlying, 5000000000000000000n],
@@ -133,24 +129,19 @@ async function deployToken() {
   const publicClient = createPublicClient({ chain: anvil, transport: http(rpcUrl) });
   const walletClient = createWalletClient({ account, chain: anvil, transport: http(rpcUrl) });
   const weth = await deployArtifact(walletClient, publicClient, loadArtifact("MockWETH"));
-  // Implementation + bootstrap proxy, mirroring script/Deploy.s.sol.
-  const impl = await deployArtifact(walletClient, publicClient, artifact, [account.address, "Token", "TKN", weth]);
-  const proxyArtifact = loadArtifact("BootstrapProxy");
+  // Primed forwarder, mirroring script/Deploy.s.sol.
+  const proxyArtifact = loadArtifact("PrimedForwarder");
   const address = await deployArtifact(walletClient, publicClient, proxyArtifact, [account.address]);
   await sendAndWait(walletClient, publicClient, {
     address,
     abi: proxyArtifact.abi,
-    functionName: "bootstrap",
+    functionName: "prime",
     args: [
-      impl,
-      encodeFunctionData({
-        abi: artifact.abi,
-        functionName: "initialize",
-        args: [encodeAbiParameters(
-          [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
-          [account.address, "Token", "TKN", weth],
-        )],
-      }),
+      artifact.bytecode.object,
+      encodeAbiParameters(
+        [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
+        [account.address, "Token", "TKN", weth],
+      ),
     ],
   });
 

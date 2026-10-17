@@ -8,13 +8,6 @@ import type { Abi } from "viem";
 export const tokenAbi = [
   {
     type: "function",
-    name: "initialize",
-    stateMutability: "nonpayable",
-    inputs: [{ name: "data", type: "bytes" }],
-    outputs: [],
-  },
-  {
-    type: "function",
     name: "name",
     stateMutability: "view",
     inputs: [],
@@ -220,13 +213,6 @@ export const tokenAbi = [
 
 /** Modular core views and authority-gated administration (ModularTokenCore.sol). */
 export const modularCoreAbi = [
-  {
-    type: "function",
-    name: "initialize",
-    stateMutability: "nonpayable",
-    inputs: [{ name: "data", type: "bytes" }],
-    outputs: [],
-  },
   {
     type: "function",
     name: "addMargin",
@@ -448,24 +434,31 @@ export const createXAbi = [
   },
 ] as const satisfies Abi;
 
-/** The bootstrap proxy's own surface (its fallback delegates everything else). */
-export const bootstrapProxyAbi = [
+/** The primed forwarder's own surface (its fallback forwards everything else). */
+export const primedForwarderAbi = [
   {
     type: "function",
-    name: "bootstrap",
+    name: "prime",
     stateMutability: "nonpayable",
     inputs: [
-      { name: "implementation", type: "address" },
-      { name: "data", type: "bytes" },
+      { name: "creationCode", type: "bytes" },
+      { name: "config", type: "bytes" },
     ],
-    outputs: [],
+    outputs: [{ name: "impl", type: "address" }],
   },
   {
     type: "function",
-    name: "bootstrapped",
+    name: "primed",
     stateMutability: "view",
     inputs: [],
     outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "implementation",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "address" }],
   },
 ] as const satisfies Abi;
 

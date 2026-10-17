@@ -12,7 +12,7 @@ contract TokenSymbolicTest is Test {
     MockUnderlying internal underlying;
 
     function setUp() public {
-        token = new Token(address(this), "Token", "TKN", address(0));
+        token = new Token(address(0), abi.encode(address(this), "Token", "TKN", address(0)));
         underlying = new MockUnderlying();
     }
 

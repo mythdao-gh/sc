@@ -20,7 +20,7 @@ import {
   type WalletClient,
 } from "viem";
 import {
-  bootstrapProxyAbi,
+  primedForwarderAbi,
   authorityAbi,
   axelarAdapterAbi,
   axelarGasServiceAbi,
@@ -39,9 +39,7 @@ import {
   DEFAULT_TOKEN_SYMBOL,
   deploymentConfigFromSearch,
   MODULAR_CORE_SALT,
-  implSaltFor,
   predictCreateXAddress,
-  predictCreateXCreate3Address,
   proxySaltFor,
   saltFromText,
   wethForChain,
@@ -54,7 +52,7 @@ import {
 import {
   MODULAR_CORE_CREATION_BYTECODE,
   OWNED_AUTHORITY_CREATION_BYTECODE,
-  BOOTSTRAP_PROXY_CREATION_BYTECODE,
+  PRIMED_FORWARDER_CREATION_BYTECODE,
 } from "./generated/modular-bytecode";
 import {
   CONTRACT_ADDRESS,
@@ -930,10 +928,10 @@ async function ensureDeploymentGas(targetChainId: number, deploymentCall: Deploy
   addActivity("Relay delivered enough target gas for deployment.", "success");
 }
 
-async function deployImplementationAndProxy(
-  implInit: Hex,
+async function deployPrimedForwarder(
+  creationCode: Hex,
+  config: Hex,
   proxySalt: Hex,
-  initializeData: Hex,
   targetChain: ReturnType<typeof getSupportedChain> & object,
   label: string,
 ): Promise<{ address: Address; hash: Hash }> {
@@ -941,54 +939,24 @@ async function deployImplementationAndProxy(
   const client = readClient;
   if (!client) throw new Error("The selected network has no readable RPC client.");
   const proxyInit: Hex = concat([
-    BOOTSTRAP_PROXY_CREATION_BYTECODE,
+    PRIMED_FORWARDER_CREATION_BYTECODE,
     encodeAbiParameters([{ type: "address" }], [account]),
   ]);
-  const implSalt = implSaltFor(proxySalt);
 
-  // 1. Implementation via CREATE2 (or plain CREATE on chains without CreateX).
-  let impl: Address | undefined;
-  if (createXAvailable) {
-    impl = predictCreateXAddress(implInit, implSalt);
-    const existing = await client.getCode({ address: impl });
-    if (!existing || existing === "0x") {
-      const call: DeploymentCall = {
-        to: CREATEX_ADDRESS,
-        data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [implSalt, implInit] }),
-      };
-      await ensureDeploymentGas(targetChain.id, call);
-      const hash = await walletClient.writeContract({
-        address: CREATEX_ADDRESS, abi: createXAbi, functionName: "deployCreate2",
-        args: [implSalt, implInit], account, chain: targetChain,
-      });
-      setStatus(`${label} implementation submitted: ${shortenAddress(hash, 10)}`, "info");
-      await waitForTransaction(hash, client);
-    }
-  } else {
-    const call: DeploymentCall = { data: implInit };
-    await ensureDeploymentGas(targetChain.id, call);
-    const hash = await walletClient.sendTransaction({ account, data: implInit, chain: targetChain });
-    setStatus(`${label} implementation submitted: ${shortenAddress(hash, 10)}`, "info");
-    const receipt = await client.waitForTransactionReceipt({ hash });
-    if (receipt.status === "reverted") throw new Error(`The ${label} implementation deployment was reverted.`);
-    if (!receipt.contractAddress) throw new Error(`The ${label} implementation receipt had no contract address.`);
-    impl = receipt.contractAddress;
-  }
-
-  if (!impl) throw new Error("The implementation address was not determined.");
-  // 2. The bootstrap proxy: CREATE3 (salt-only address, stable across chains) or plain CREATE.
+  // 1. The primed forwarder: vanilla CREATE2 with constant initcode (per deployer), so
+  // the user-facing address is identical on every chain.
   let proxyAddress: Address | undefined;
   if (createXAvailable) {
-    proxyAddress = predictCreateXCreate3Address(proxySalt);
+    proxyAddress = predictCreateXAddress(proxyInit, proxySalt);
     const existing = await client.getCode({ address: proxyAddress });
     if (!existing || existing === "0x") {
       const call: DeploymentCall = {
         to: CREATEX_ADDRESS,
-        data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate3", args: [proxySalt, proxyInit] }),
+        data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [proxySalt, proxyInit] }),
       };
       await ensureDeploymentGas(targetChain.id, call);
       const hash = await walletClient.writeContract({
-        address: CREATEX_ADDRESS, abi: createXAbi, functionName: "deployCreate3",
+        address: CREATEX_ADDRESS, abi: createXAbi, functionName: "deployCreate2",
         args: [proxySalt, proxyInit], account, chain: targetChain,
       });
       setStatus(`${label} proxy submitted: ${shortenAddress(hash, 10)}`, "info");
@@ -1005,34 +973,30 @@ async function deployImplementationAndProxy(
     proxyAddress = receipt.contractAddress;
   }
 
-  if (!proxyAddress) throw new Error("The proxy address was not determined.");
-  // 3. Bootstrap: bind the implementation and initialize it in the proxy's storage.
-  const bootstrapped = await client.readContract({
-    address: proxyAddress, abi: bootstrapProxyAbi, functionName: "bootstrapped",
+  // 2. Prime: the proxy CREATEs the implementation itself with the chain-specific
+  // (WETH) and user (owner/authority, brand) configuration.
+  const primed = await client.readContract({
+    address: proxyAddress, abi: primedForwarderAbi, functionName: "primed",
   }).catch(() => false);
-  if (!bootstrapped) {
-    const call: DeploymentCall = {
-      to: proxyAddress,
-      data: encodeFunctionData({ abi: bootstrapProxyAbi, functionName: "bootstrap", args: [impl, initializeData] }),
-    };
-    await ensureDeploymentGas(targetChain.id, call);
-    if (!walletClient || !account || chainId !== targetChain.id) {
-      throw new Error("The wallet changed networks while funding deployment gas.");
-    }
-    const hash = await walletClient.writeContract({
-      address: proxyAddress, abi: bootstrapProxyAbi, functionName: "bootstrap",
-      args: [impl, initializeData], account, chain: targetChain,
-    });
-    setStatus(`${label} bootstrap submitted: ${shortenAddress(hash, 10)}`, "info");
-    const receipt = await client.waitForTransactionReceipt({ hash });
-    if (receipt.status === "reverted") throw new Error(`The ${label} bootstrap was reverted.`);
-    return { address: proxyAddress, hash };
+  if (primed) throw new Error(`A ${label} is already deployed at ${proxyAddress}.`);
+  const call: DeploymentCall = {
+    to: proxyAddress,
+    data: encodeFunctionData({ abi: primedForwarderAbi, functionName: "prime", args: [creationCode, config] }),
+  };
+  await ensureDeploymentGas(targetChain.id, call);
+  if (!walletClient || !account || chainId !== targetChain.id) {
+    throw new Error("The wallet changed networks while funding deployment gas.");
   }
+  const hash = await walletClient.writeContract({
+    address: proxyAddress, abi: primedForwarderAbi, functionName: "prime",
+    args: [creationCode, config], account, chain: targetChain,
+  });
+  setStatus(`${label} priming submitted: ${shortenAddress(hash, 10)}`, "info");
+  const receipt = await client.waitForTransactionReceipt({ hash });
+  if (receipt.status === "reverted") throw new Error(`The ${label} priming was reverted.`);
   const code = await client.getCode({ address: proxyAddress });
-  if (!code || code === "0x") throw new Error("The bootstrap proxy has no code.");
-  const implCode = await client.getCode({ address: impl });
-  if (!implCode || implCode === "0x") throw new Error(`A ${label} is already deployed at ${proxyAddress}.`);
-  throw new Error(`A ${label} is already deployed at ${proxyAddress}.`);
+  if (!code || code === "0x") throw new Error("The primed proxy has no code.");
+  return { address: proxyAddress, hash };
 }
 
 async function deployModularFromWallet(
@@ -1083,30 +1047,16 @@ async function deployModularFromWallet(
     authority = receipt.contractAddress;
   }
 
-  const coreImplInit = concat([
-    MODULAR_CORE_CREATION_BYTECODE,
-    encodeAbiParameters(
-      [
-        { type: "address" }, { type: "bytes" }, { type: "address" },
-        { type: "string" }, { type: "string" }, { type: "address" },
-      ],
-      [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, weth],
-    ),
-  ]);
-  const initializeData = encodeFunctionData({
-    abi: modularCoreAbi,
-    functionName: "initialize",
-    args: [encodeAbiParameters(
-      [
-        { type: "address" }, { type: "bytes" }, { type: "address" },
-        { type: "string" }, { type: "string" }, { type: "address" },
-      ],
-      [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, weth],
-    )],
-  });
+  const config = encodeAbiParameters(
+    [
+      { type: "address" }, { type: "bytes" }, { type: "address" },
+      { type: "string" }, { type: "string" }, { type: "address" },
+    ],
+    [authority, encodeAbiParameters([{ type: "address" }], [owner]), owner, name, symbol, weth],
+  );
   const proxySalt = proxySaltFor({ salt: saltText, name, symbol }, "modular-core");
-  const { address, hash } = await deployImplementationAndProxy(
-    coreImplInit, proxySalt, initializeData, targetChain, "modular core",
+  const { address, hash } = await deployPrimedForwarder(
+    MODULAR_CORE_CREATION_BYTECODE, config, proxySalt, targetChain, "modular core",
   );
 
   lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(createXAvailable) };
@@ -1136,18 +1086,13 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   }
 
   const weth = wethForChain(targetChain.id);
-  const implInit = buildInitCode(TOKEN_CREATION_BYTECODE, owner, name, symbol, weth);
-  const initializeData = encodeFunctionData({
-    abi: tokenAbi,
-    functionName: "initialize",
-    args: [encodeAbiParameters(
-      [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
-      [owner, name, symbol, weth],
-    )],
-  });
+  const config = encodeAbiParameters(
+    [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
+    [owner, name, symbol, weth],
+  );
   const proxySalt = proxySaltFor({ salt: saltText, name, symbol }, "token");
-  const { address, hash } = await deployImplementationAndProxy(
-    implInit, proxySalt, initializeData, targetChain, "token",
+  const { address, hash } = await deployPrimedForwarder(
+    TOKEN_CREATION_BYTECODE, config, proxySalt, targetChain, "token",
   );
 
   lastDeployment = { address, hash, chainId: chainId ?? targetChain.id, viaCreateX: Boolean(createXAvailable) };
@@ -1309,8 +1254,15 @@ const ADD_MARGIN_SELECTOR: Hex = "0x0a3b0a4f";
 
 async function discoverBridge(client: ReadClient, core: Address): Promise<Address | undefined> {
   try {
+    // Forwarded proxies emit events from the implementation, not the user-facing
+    // address: read implementation() and query logs there too.
+    const eventSources = [core];
+    const impl = await client
+      .readContract({ address: core, abi: primedForwarderAbi, functionName: "implementation" })
+      .catch(() => undefined);
+    if (impl && impl !== zeroAddress && !sameAddress(impl, core)) eventSources.push(impl);
     const logs = await client.getLogs({
-      address: core,
+      address: eventSources,
       event: {
         type: "event",
         name: "ModuleRegistered",

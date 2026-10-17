@@ -7,56 +7,61 @@ import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {Ownable} from "openzeppelin-contracts/contracts/access/Ownable.sol";
+import {Context} from "openzeppelin-contracts/contracts/utils/Context.sol";
+import {ERC2771Context} from "openzeppelin-contracts/contracts/metatx/ERC2771Context.sol";
 import {IWETH} from "./interfaces/IWETH.sol";
+import {PrimedForwarder} from "./utils/PrimedForwarder.sol";
 
-contract Token is ERC20Crosschain, Ownable {
-    error AlreadyInitialized();
+contract Token is ERC20Crosschain, Ownable, ERC2771Context {
     error WethNotConfigured();
     error EthSendFailed();
+    error UnexpectedCall();
 
     mapping(address => uint256) public margin;
 
     /// @notice Wrapped-native asset used for transparent ETH deposits/withdrawals.
     address public weth;
 
-    // Name/symbol live in our own storage (not OZ ERC20's constructor-only fields) so
-    // the proxy bootstrap path can set them in the proxy's storage context.
-    string private _tokenName;
-    string private _tokenSymbol;
-    uint64 private _initialized;
-
-    constructor(address owner, string memory name_, string memory symbol_, address weth_)
-        ERC20("", "")
+    /// @param forwarder The PrimedForwarder proxy fronting this token (address(0) for
+    ///        direct deployments). When set, calls arriving through the proxy carry the
+    ///        original sender as a calldata suffix (ERC-2771).
+    /// @param config_ abi.encode(owner, name, symbol, weth) — primed through the proxy.
+    constructor(address forwarder, bytes memory config_)
+        ERC20(_nameOf(config_), _symbolOf(config_))
         CrosschainLinked(new Link[](0))
-        Ownable(owner)
+        Ownable(_ownerOf(config_))
+        ERC2771Context(forwarder)
     {
-        _initialized = 1; // lock this context (direct deploy, or proxy implementation)
-        _tokenName = name_;
-        _tokenSymbol = symbol_;
-        weth = weth_;
-        _mint(owner, 1_000_000_000_000_000_000);
+        weth = _wethOf(config_);
+        _mint(_ownerOf(config_), 1_000_000_000_000_000_000);
     }
 
-    /// @notice One-time initializer for the CREATE3 bootstrap-proxy path. Runs in the
-    ///         proxy's storage context; `data` is abi.encode(owner, name, symbol, weth).
-    function initialize(bytes calldata data) external {
-        if (_initialized != 0) revert AlreadyInitialized();
-        _initialized = 1;
-        (address owner_, string memory name_, string memory symbol_, address weth_) =
-            abi.decode(data, (address, string, string, address));
-        _tokenName = name_;
-        _tokenSymbol = symbol_;
-        weth = weth_;
-        _transferOwnership(owner_);
-        _mint(owner_, 1_000_000_000_000_000_000);
+    function _ownerOf(bytes memory config_) internal pure returns (address owner_) {
+        (owner_,,,) = abi.decode(config_, (address, string, string, address));
     }
 
-    function name() public view override returns (string memory) {
-        return _tokenName;
+    function _nameOf(bytes memory config_) internal pure returns (string memory name_) {
+        (, name_,,) = abi.decode(config_, (address, string, string, address));
     }
 
-    function symbol() public view override returns (string memory) {
-        return _tokenSymbol;
+    function _symbolOf(bytes memory config_) internal pure returns (string memory symbol_) {
+        (,, symbol_,) = abi.decode(config_, (address, string, string, address));
+    }
+
+    function _wethOf(bytes memory config_) internal pure returns (address weth_) {
+        (,,, weth_) = abi.decode(config_, (address, string, string, address));
+    }
+
+    function _msgSender() internal view override(Context, ERC2771Context) returns (address) {
+        return ERC2771Context._msgSender();
+    }
+
+    function _msgData() internal view override(Context, ERC2771Context) returns (bytes calldata) {
+        return ERC2771Context._msgData();
+    }
+
+    function _contextSuffixLength() internal view override(Context, ERC2771Context) returns (uint256) {
+        return ERC2771Context._contextSuffixLength();
     }
 
     function addChain(address gateway, uint256 chainId) external onlyOwner {
@@ -83,9 +88,21 @@ contract Token is ERC20Crosschain, Ownable {
         return (amount * token.balanceOf(address(this))) / totalSupply();
     }
 
+    /// @dev Pulls `amount` of `token` from `src`: directly for standalone deployments, or
+    ///      through the proxy (allowances target the user-facing proxy address) when
+    ///      fronted by a PrimedForwarder.
+    function _pull(IERC20 token, uint256 amount, address src) internal {
+        address forwarder = trustedForwarder();
+        if (forwarder == address(0)) {
+            require(token.transferFrom(src, address(this), amount));
+        } else {
+            PrimedForwarder(payable(forwarder)).pullFrom(token, src, amount);
+        }
+    }
+
     function deposit(IERC20 token, uint256 amount, address target, address src) external returns (uint256 r) {
         r = toThis(token, amount);
-        require(token.transferFrom(src, address(this), amount));
+        _pull(token, amount, src);
         require(margin[address(token)] != 0);
         uint256 fee = r >> margin[address(token)];
         require(fee != 0);
@@ -120,7 +137,7 @@ contract Token is ERC20Crosschain, Ownable {
         address w = weth;
         require(w != address(0), WethNotConfigured());
         result = fromThis(IERC20(w), amount);
-        _burn(msg.sender, amount);
+        _burn(_msgSender(), amount);
         IWETH(w).withdraw(result);
         (bool ok,) = target.call{value: result}("");
         require(ok, EthSendFailed());
@@ -130,18 +147,26 @@ contract Token is ERC20Crosschain, Ownable {
     ///      sends during withdrawEth are accepted without re-depositing.
     receive() external payable {
         if (msg.sender == weth) return;
-        _depositEth(msg.sender, msg.value);
+        _depositEth(_msgSender(), msg.value);
+    }
+
+    /// @dev The forwarder appends the 20-byte sender even to empty-calldata ETH sends,
+    ///      so those arrive here (receive only fires for truly empty calldata). Only the
+    ///      exact proxied-ETH shape auto-deposits; anything else reverts.
+    fallback() external payable {
+        if (msg.sender != trustedForwarder() || msg.data.length != 20) revert UnexpectedCall();
+        _depositEth(_msgSender(), msg.value);
     }
 
     function widthdraw(IERC20 token, uint256 amount, address target) external returns (uint256 result) {
         result = fromThis(token, amount);
-        _burn(msg.sender, amount);
+        _burn(_msgSender(), amount);
         require(token.transfer(target, result));
     }
 
     function widthdrawApprove(IERC20 token, uint256 amount, address target) external returns (uint256 result) {
         result = fromThis(token, amount);
-        _burn(msg.sender, amount);
+        _burn(_msgSender(), amount);
         uint256 old = token.allowance(address(this), target);
         require(token.approve(target, 0));
         require(token.approve(target, result + old));

@@ -32,7 +32,7 @@ contract TokenAxelarForkTest is Test {
 
     function test_fork_crosschainTransferRoutesThroughAxelarGateway() public {
         AxelarGatewayAdapter adapter = new AxelarGatewayAdapter(IAxelarGateway(AXELAR_GATEWAY_MAINNET), address(this));
-        Token token = new Token(address(this), "Token", "TKN", address(0));
+        Token token = new Token(address(0), abi.encode(address(this), "Token", "TKN", address(0)));
 
         adapter.registerChainEquivalence(InteroperableAddress.formatEvmV1(10), "optimism");
         adapter.registerRemoteGateway(InteroperableAddress.formatEvmV1(10, REMOTE_ADAPTER));

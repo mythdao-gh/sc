@@ -135,7 +135,7 @@ contract TokenInvariantTest is Test {
     TokenInvariantHandler internal handler;
 
     function setUp() public {
-        token = new Token(OWNER, "Token", "TKN", address(0));
+        token = new Token(address(0), abi.encode(OWNER, "Token", "TKN", address(0)));
         underlying = new MockUnderlying();
         gateway = new MockGateway();
         underlying.mint(address(token), 1_000 ether);

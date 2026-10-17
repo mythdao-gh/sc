@@ -8,13 +8,16 @@ import {ReentrancyGuard} from "openzeppelin-contracts/contracts/utils/Reentrancy
 import {IAuthorityModule, IAuthorityClaimable} from "../interfaces/IAuthorityModule.sol";
 import {IBridgeCore} from "../interfaces/IBridgeCore.sol";
 import {IModule, ModuleCapabilities} from "../interfaces/IModule.sol";
+import {Context} from "openzeppelin-contracts/contracts/utils/Context.sol";
+import {ERC2771Context} from "openzeppelin-contracts/contracts/metatx/ERC2771Context.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
+import {PrimedForwarder} from "../utils/PrimedForwarder.sol";
 import {IWETH} from "../interfaces/IWETH.sol";
 
 /// @notice Minimal modular token core. Administrative authorization is delegated to a
 ///         pluggable authority module (EOA/multisig, governance, or a null module for
 ///         permissionless mode); operational powers live in capability-scoped modules.
-contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
+contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore {
     using SafeERC20 for IERC20;
 
     event ModuleRegistered(address indexed module, uint256 capabilities);
@@ -46,9 +49,9 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     error InsufficientManagedAssets(IERC20 asset, uint256 required, uint256 available);
     error UnexpectedBalanceDelta(IERC20 asset, uint256 expected, uint256 actual);
     error UnexpectedAllowanceDelta(IERC20 asset, uint256 expected, uint256 actual);
-    error AlreadyInitialized();
     error WethNotConfigured();
     error EthSendFailed();
+    error UnexpectedCall();
 
     uint256 public constant MAX_MARGIN = 64;
     uint256 public constant MODULE_MINT_CAP = 1_000_000_000_000_000_000;
@@ -58,12 +61,6 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     bool public moduleSetFinalized;
     /// @notice Wrapped-native asset used for transparent ETH deposits/withdrawals.
     address public weth;
-
-    // Name/symbol live in our own storage (not OZ ERC20's constructor-only fields) so
-    // the proxy bootstrap path can set them in the proxy's storage context.
-    string private _tokenName;
-    string private _tokenSymbol;
-    uint64 private _initialized;
 
     mapping(address module => uint256 capabilities) public moduleCapabilities;
     mapping(IERC20 asset => uint256 bits) public margin;
@@ -77,67 +74,51 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     PositionRegistration[] public positionModules;
     uint256 public moduleMintOutstanding;
 
-    /// @param authorityData arbitrary bootstrap payload forwarded to the authority's
-    ///        claim hook, so a deployment can start on a more advanced authority
-    ///        (OwnedAuthority expects abi.encode(owner); NullAuthority ignores it).
-    constructor(
-        IAuthorityModule authority_,
-        bytes memory authorityData,
-        address initialHolder,
-        string memory name_,
-        string memory symbol_,
-        address weth_
-    ) ERC20("", "") {
-        _initialized = 1; // lock this context (direct deploy, or proxy implementation)
-        _initialize(authority_, authorityData, initialHolder, name_, symbol_, weth_);
-    }
-
-    /// @notice One-time initializer for the CREATE3 bootstrap-proxy path. Runs in the
-    ///         proxy's storage context; `data` is
-    ///         abi.encode(authority, authorityData, initialHolder, name, symbol, weth).
-    function initialize(bytes calldata data) external {
-        if (_initialized != 0) revert AlreadyInitialized();
-        _initialized = 1;
-        (
-            IAuthorityModule authority_,
-            bytes memory authorityData,
-            address initialHolder,
-            string memory name_,
-            string memory symbol_,
-            address weth_
-        ) = abi.decode(data, (IAuthorityModule, bytes, address, string, string, address));
-        _initialize(authority_, authorityData, initialHolder, name_, symbol_, weth_);
-    }
-
-    function _initialize(
-        IAuthorityModule authority_,
-        bytes memory authorityData,
-        address initialHolder,
-        string memory name_,
-        string memory symbol_,
-        address weth_
-    ) internal {
+    /// @param forwarder The PrimedForwarder proxy fronting this core (address(0) for
+    ///        direct deployments). When set, calls arriving through the proxy carry the
+    ///        original sender as a calldata suffix (ERC-2771).
+    /// @param config_ abi.encode(authority, authorityData, initialHolder, name, symbol,
+    ///        weth) — primed through the proxy. authorityData is an arbitrary bootstrap
+    ///        payload forwarded to the authority's claim hook, so a deployment can start
+    ///        on a more advanced authority (OwnedAuthority expects abi.encode(owner);
+    ///        NullAuthority ignores it).
+    constructor(address forwarder, bytes memory config_)
+        ERC20(_nameOf(config_), _symbolOf(config_))
+        ERC2771Context(forwarder)
+    {
+        (IAuthorityModule authority_, bytes memory authorityData, address initialHolder,,, address weth_) =
+            abi.decode(config_, (IAuthorityModule, bytes, address, string, string, address));
         if (address(authority_).code.length == 0) revert InvalidAuthority();
         if (initialHolder == address(0)) revert InvalidAddress();
         authority = authority_;
         feeRecipient = initialHolder;
-        _tokenName = name_;
-        _tokenSymbol = symbol_;
         weth = weth_;
         // Multi-tenant authorities (e.g. OwnedAuthority) learn their per-core owner here.
-        // The claim is keyed by msg.sender, so it is safe even before our code exists;
-        // authorities without a claim hook simply ignore the call. The data is opaque to
-        // the core: advanced authorities decode whatever bootstrap they need from it.
-        try IAuthorityClaimable(address(authority_)).claim(authorityData) {} catch {}
+        // The claim is keyed by msg.sender; when fronted by a proxy it is routed through
+        // the proxy so the authority keys the USER-FACING proxy address, matching the
+        // checks in _checkAuthority. Authorities without a claim hook ignore the call.
+        _claimAuthority(authority_, authorityData);
         _mint(initialHolder, 1_000_000_000_000_000_000);
     }
 
-    function name() public view override returns (string memory) {
-        return _tokenName;
+    function _nameOf(bytes memory config_) internal pure returns (string memory name_) {
+        (,,, name_,,) = abi.decode(config_, (IAuthorityModule, bytes, address, string, string, address));
     }
 
-    function symbol() public view override returns (string memory) {
-        return _tokenSymbol;
+    function _symbolOf(bytes memory config_) internal pure returns (string memory symbol_) {
+        (,,,, symbol_,) = abi.decode(config_, (IAuthorityModule, bytes, address, string, string, address));
+    }
+
+    function _msgSender() internal view override(Context, ERC2771Context) returns (address) {
+        return ERC2771Context._msgSender();
+    }
+
+    function _msgData() internal view override(Context, ERC2771Context) returns (bytes calldata) {
+        return ERC2771Context._msgData();
+    }
+
+    function _contextSuffixLength() internal view override(Context, ERC2771Context) returns (uint256) {
+        return ERC2771Context._contextSuffixLength();
     }
 
     modifier onlyAuthority() {
@@ -145,9 +126,31 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         _;
     }
 
+    /// @dev The authority keys cores by their user-facing address: the proxy when
+    ///      fronted, the core itself for direct deployments.
+    function _authorityKey() internal view returns (address) {
+        address forwarder = trustedForwarder();
+        return forwarder == address(0) ? address(this) : forwarder;
+    }
+
     function _checkAuthority() internal view {
-        if (!authority.isAuthorized(address(this), msg.sender, msg.sig, msg.data)) {
-            revert AuthorityUnauthorized(msg.sender);
+        address caller = _msgSender();
+        if (!authority.isAuthorized(_authorityKey(), caller, msg.sig, _msgData())) {
+            revert AuthorityUnauthorized(caller);
+        }
+    }
+
+    /// @dev Claims are keyed by msg.sender: through the proxy (so the authority keys the
+    ///      user-facing address) when fronted, directly otherwise.
+    function _claimAuthority(IAuthorityModule authority_, bytes memory data) internal {
+        address forwarder = trustedForwarder();
+        if (forwarder == address(0)) {
+            try IAuthorityClaimable(address(authority_)).claim(data) {} catch {}
+        } else {
+            // Authorities without a claim hook (e.g. NullAuthority) ignore the call.
+            try PrimedForwarder(payable(forwarder))
+                .forwardCall(address(authority_), abi.encodeCall(IAuthorityClaimable.claim, (data))) {}
+                catch {}
         }
     }
 
@@ -162,7 +165,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         if (address(next).code.length == 0) revert InvalidAuthority();
         emit AuthorityUpdated(authority, next);
         authority = next;
-        try IAuthorityClaimable(address(next)).claim(data) {} catch {}
+        _claimAuthority(next, data);
     }
 
     function setFeeRecipient(address next) external onlyAuthority {
@@ -252,7 +255,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         if (positionAddress == address(0)) {
             revert ModuleCapabilityMissing(msg.sender, ModuleCapabilities.POSITION_MANAGER);
         }
-        if (msg.sender != positionAddress) _checkAuthority();
+        if (_msgSender() != positionAddress) _checkAuthority();
         if (assets == 0) revert DepositAmountRequired();
         uint256 beforeBalance = asset.balanceOf(address(this));
         if (assets > beforeBalance) revert InsufficientManagedAssets(asset, assets, beforeBalance);
@@ -284,7 +287,14 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         minted = gross - fee;
 
         uint256 beforeBalance = asset.balanceOf(address(this));
-        asset.safeTransferFrom(src, address(this), amount);
+        address forwarder = trustedForwarder();
+        if (forwarder == address(0)) {
+            asset.safeTransferFrom(src, address(this), amount);
+        } else {
+            // Fronted by a PrimedForwarder: pull through the proxy so user allowances
+            // target the user-facing proxy address, then funds move across to us.
+            PrimedForwarder(payable(forwarder)).pullFrom(asset, src, amount);
+        }
         uint256 received = asset.balanceOf(address(this)) - beforeBalance;
         if (received != amount) revert UnexpectedBalanceDelta(asset, amount, received);
 
@@ -320,7 +330,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
             if (received != shortfall) revert UnexpectedBalanceDelta(asset, shortfall, received);
         }
 
-        _burn(msg.sender, amount);
+        _burn(_msgSender(), amount);
 
         // A self-transfer (the ETH unwrap path) leaves our own balance unchanged.
         if (target != address(this)) {
@@ -377,7 +387,15 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     ///      sends during withdrawEth are accepted without re-depositing.
     receive() external payable {
         if (msg.sender == weth) return;
-        _depositEth(msg.sender, msg.value);
+        _depositEth(_msgSender(), msg.value);
+    }
+
+    /// @dev The forwarder appends the 20-byte sender even to empty-calldata ETH sends,
+    ///      so those arrive here (receive only fires for truly empty calldata). Only the
+    ///      exact proxied-ETH shape auto-deposits; anything else reverts.
+    fallback() external payable {
+        if (msg.sender != trustedForwarder() || msg.data.length != 20) revert UnexpectedCall();
+        _depositEth(_msgSender(), msg.value);
     }
 
     function withdrawApprove(IERC20 asset, uint256 amount, address target)
@@ -391,7 +409,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
         expected = (amount * managedAssets(asset)) / supply;
         if (expected == 0) revert WithdrawalValueZero();
 
-        _burn(msg.sender, amount);
+        _burn(_msgSender(), amount);
 
         uint256 beforeAllowance = asset.allowance(address(this), target);
         asset.forceApprove(target, beforeAllowance + expected);
@@ -402,7 +420,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     }
 
     function moduleMint(address target, uint256 amount) external override {
-        _requireModule(msg.sender, ModuleCapabilities.MINT_BURN);
+        _requireModule(_msgSender(), ModuleCapabilities.MINT_BURN);
         uint256 outstanding = moduleMintOutstanding + amount;
         if (outstanding > MODULE_MINT_CAP) {
             revert ModuleCapabilityMismatch(msg.sender, MODULE_MINT_CAP, outstanding);
@@ -412,14 +430,15 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, IBridgeCore {
     }
 
     function moduleBurn(address from, uint256 amount) external override {
-        _requireModule(msg.sender, ModuleCapabilities.MINT_BURN);
+        _requireModule(_msgSender(), ModuleCapabilities.MINT_BURN);
         _burn(from, amount);
         _releaseModuleMintCapacity(amount);
     }
 
     function moduleBurnFrom(address from, uint256 amount) external override {
-        _requireModule(msg.sender, ModuleCapabilities.MINT_BURN);
-        _spendAllowance(from, msg.sender, amount);
+        address module = _msgSender();
+        _requireModule(module, ModuleCapabilities.MINT_BURN);
+        _spendAllowance(from, module, amount);
         _burn(from, amount);
         _releaseModuleMintCapacity(amount);
     }

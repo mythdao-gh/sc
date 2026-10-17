@@ -49,7 +49,7 @@ const MODULAR_ARTIFACTS = [
   ["NULL_AUTHORITY", "out/NullAuthority.sol/NullAuthority.json"],
   ["BRIDGE_MODULE", "out/ERC7786BridgeModule.sol/ERC7786BridgeModule.json"],
   ["ERC4626_POSITION", "out/ERC4626PositionModule.sol/ERC4626PositionModule.json"],
-  ["BOOTSTRAP_PROXY", "out/BootstrapProxy.sol/BootstrapProxy.json"],
+  ["PRIMED_FORWARDER", "out/PrimedForwarder.sol/PrimedForwarder.json"],
 ];
 
 const modularExports = MODULAR_ARTIFACTS.map(([exportName, artifactRelPath]) => {
