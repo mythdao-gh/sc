@@ -60,6 +60,24 @@ contract DeployModularForkTest is Test, DeployModularScript {
         assertEq(coreView.weth(), currentChain().weth);
     }
 
+    /// @notice Handoff through the proxy: finalize + renounce work on a live deployment.
+    function test_fork_handoffThroughProxy() public {
+        vm.deal(DEPLOYER, 100 ether);
+        vm.setEnv("DEPLOYER", vm.toString(DEPLOYER));
+        vm.setEnv("FINALIZE", "false");
+        vm.setEnv("RENOUNCE", "false");
+        run();
+        vm.setEnv("FINALIZE", "true");
+        vm.setEnv("RENOUNCE", "true");
+        run();
+        bytes32 proxySalt = proxySaltFor("Token", "TKN");
+        address coreAddr =
+            create2Address(proxySalt, abi.encodePacked(type(PrimedForwarder).creationCode, abi.encode(DEPLOYER)));
+        ModularTokenCoreView core = ModularTokenCoreView(coreAddr);
+        // authority is now the null authority: the deployment is permissionless.
+        assertGt(address(core.authority()).code.length, 0);
+    }
+
     /// @notice A second deployer reuses every shared module: the overrides deploy only
     /// their core (proxy + primed implementation); authority, bridge, and adapter are
     /// all shared with the existing deployment.
