@@ -242,5 +242,7 @@ User-directed structural changes; each sub-phase commits separately.
    bootstrap; TypeScript predicts the CREATE3 address for the UI.
 
 **Status**: landed — 7a+7c `2dcdbc1` (authority bootstrap data, RoleAuthority, call-data-aware
-isAuthorized, ETH/WETH wrapping), 7b `c0e5ebb` (per-asset shared positions), 7d `ca9a2a3`
-(BootstrapProxy + CREATE3 deploy paths in scripts, browser, fork-verified prediction).
+isAuthorized, ETH/WETH wrapping), 7b `c0e5ebb` (per-asset shared positions), 7d reworked as
+`95616bc` (PrimedForwarder: vanilla CREATE2 + prime, no CREATE3/delegatecall; regular-call
+forwarding with ERC-2771 sender suffix; funds cross the boundary via call value and
+pullFrom; authority claims route through the proxy so the user-facing address is the key).
