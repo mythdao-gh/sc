@@ -25,6 +25,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     event AuthorityUpdated(IAuthorityModule indexed previous, IAuthorityModule indexed next);
     event FeeRecipientUpdated(address indexed previous, address indexed next);
     event ModuleSetFinalized();
+    event WethSet(address indexed weth);
 
     error InvalidAddress();
     error InvalidAuthority();
@@ -51,6 +52,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     error UnexpectedAllowanceDelta(IERC20 asset, uint256 expected, uint256 actual);
     error WethNotConfigured();
     error EthSendFailed();
+    error WethAlreadySet();
     error UnexpectedCall();
 
     uint256 public constant MAX_MARGIN = 64;
@@ -166,6 +168,17 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         emit AuthorityUpdated(authority, next);
         authority = next;
         _claimAuthority(next, data);
+    }
+
+    /// @notice Enable ETH wrapping by pointing at the chain's WETH. One-way: the default
+    ///         deployment is byte-identical on every chain (no WETH primed); the
+    ///         authority opts in later, or the deploy script primes it when
+    ///         DIFFERENT_PER_CHAIN=1.
+    function setWeth(address weth_) external onlyAuthority {
+        if (weth != address(0)) revert WethAlreadySet();
+        if (weth_ == address(0)) revert WethNotConfigured();
+        weth = weth_;
+        emit WethSet(weth_);
     }
 
     function setFeeRecipient(address next) external onlyAuthority {

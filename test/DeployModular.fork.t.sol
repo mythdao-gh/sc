@@ -34,6 +34,7 @@ contract DeployModularForkTest is Test, DeployModularScript {
     }
 
     function test_fork_modularTopologyAddressesAreDeterministic() public {
+        vm.setEnv("DIFFERENT_PER_CHAIN", "true");
         address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode());
         assertPredictedDeployment(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
         assertPredictedDeployment(BRIDGE_SALT, bridgeInitCode(DEPLOYER));
@@ -57,7 +58,26 @@ contract DeployModularForkTest is Test, DeployModularScript {
         assertEq(address(coreView.authority()), authority);
         assertEq(coreView.balanceOf(DEPLOYER), coreView.totalSupply());
         assertEq(coreView.name(), "Token");
-        assertEq(coreView.weth(), currentChain().weth);
+        assertEq(coreView.weth(), currentChain().weth, "DIFFERENT_PER_CHAIN was set above");
+    }
+
+    /// @notice Default deployments are byte-identical per chain: no WETH is primed, so
+    /// ETH wrapping is disabled until the authority opts in (setWeth) or the deployer
+    /// declares DIFFERENT_PER_CHAIN.
+    function test_fork_defaultDeploymentPrimesNoWeth() public {
+        address authority = assertPredictedDeployment(AUTHORITY_SALT, authorityInitCode());
+        bytes32 proxySalt = proxySaltFor("Plain", "PLN");
+        bytes memory proxyCode = abi.encodePacked(type(PrimedForwarder).creationCode, abi.encode(DEPLOYER));
+        address proxyAddr = assertPredictedDeployment(proxySalt, proxyCode);
+        vm.prank(DEPLOYER);
+        PrimedForwarder(payable(proxyAddr))
+            .prime(
+                type(ModularTokenCore).creationCode,
+                abi.encode(authority, abi.encode(DEPLOYER), DEPLOYER, "Plain", "PLN", address(0))
+            );
+        ModularTokenCoreView coreView = ModularTokenCoreView(proxyAddr);
+        assertEq(coreView.weth(), address(0), "no WETH without the per-chain flag");
+        assertEq(coreView.name(), "Plain");
     }
 
     /// @notice Handoff through the proxy: finalize + renounce work on a live deployment.

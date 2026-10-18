@@ -55,7 +55,7 @@ test("primed-forwarder predictions match the fork deployment (legacy)", () => {
 
 test("deployment identity can be configured from URL parameters", () => {
   const config = deploymentConfigFromSearch("?salt=copy-salt&name=Copy%20Token&symbol=COPY");
-  assert.deepEqual(config, { salt: "copy-salt", name: "Copy Token", symbol: "COPY" });
+  assert.deepEqual(config, { salt: "copy-salt", name: "Copy Token", symbol: "COPY", perChain: false });
   assert.equal(saltFromText(config.salt), saltFromText("copy-salt"));
   assert.notEqual(saltFromText(config.salt), saltFromText("token"));
 });

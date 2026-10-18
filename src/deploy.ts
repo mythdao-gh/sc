@@ -42,6 +42,7 @@ export type DeploymentUrlConfig = {
   salt: string;
   name: string;
   symbol: string;
+ perChain?: boolean;
 };
 
 export function deploymentConfigFromSearch(search: string): DeploymentUrlConfig {
@@ -50,6 +51,7 @@ export function deploymentConfigFromSearch(search: string): DeploymentUrlConfig 
     salt: params.get("salt")?.trim() || DEFAULT_TOKEN_SALT,
     name: params.get("name")?.trim() || DEFAULT_TOKEN_NAME,
     symbol: params.get("symbol")?.trim() || DEFAULT_TOKEN_SYMBOL,
+    perChain: params.get("perchain") === "1" || params.get("perchain") === "true",
   };
 }
 

@@ -294,4 +294,27 @@ contract ModularTokenAuthorityTest is Test {
         vm.expectRevert(abi.encodeWithSelector(RoleAuthority.CoreAlreadyClaimed.selector, address(this)));
         roles.claim(abi.encode(address(this), ops));
     }
+
+    /// @notice Default deployments prime no WETH (byte-identical per chain); the
+    ///         authority can enable ETH wrapping later, exactly once.
+    function test_setWethEnablesEthWrappingOnce() public {
+        MockWETH weth = new MockWETH();
+        // token was deployed with weth = address(0) (see setUp).
+        vm.expectRevert(ModularTokenCore.WethNotConfigured.selector);
+        token.depositEth{value: 1 ether}(ALICE);
+
+        token.setWeth(address(weth));
+        assertEq(token.weth(), address(weth));
+
+        vm.expectRevert(ModularTokenCore.WethAlreadySet.selector);
+        token.setWeth(address(weth));
+
+        // Strangers cannot set it.
+        ModularTokenCore bare = new ModularTokenCore(
+            address(0), abi.encode(authority, abi.encode(address(this)), address(this), "B", "B", address(0))
+        );
+        vm.prank(ALICE);
+        vm.expectRevert();
+        bare.setWeth(address(weth));
+    }
 }

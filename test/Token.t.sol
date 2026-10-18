@@ -302,3 +302,29 @@ contract TokenEthWrapTest is Test {
         bare.withdrawEth(1, payable(ALICE));
     }
 }
+
+contract TokenSetWethTest is Test {
+    address internal constant ALICE = address(0xA11CE);
+
+    function test_setWethEnablesEthWrappingOnce() public {
+        // Deployed without WETH (the default chain-stable configuration).
+        MockWETH weth = new MockWETH();
+        Token token = new Token(address(0), abi.encode(address(this), "Token", "TKN", address(0)));
+        vm.expectRevert(Token.WethNotConfigured.selector);
+        token.depositEth{value: 1 ether}(ALICE);
+
+        // The owner enables it later.
+        token.setWeth(address(weth));
+        assertEq(token.weth(), address(weth));
+
+        // Enable-once: no rebinding (would break reserve accounting).
+        vm.expectRevert(Token.WethAlreadySet.selector);
+        token.setWeth(address(weth));
+
+        // Strangers cannot set it.
+        Token bare = new Token(address(0), abi.encode(address(this), "B", "B", address(0)));
+        vm.prank(ALICE);
+        vm.expectRevert();
+        bare.setWeth(address(weth));
+    }
+}

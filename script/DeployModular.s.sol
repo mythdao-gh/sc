@@ -173,8 +173,18 @@ contract DeployModularScript is Script {
         bool renounce = vm.envOr("RENOUNCE", false);
         string memory name = vm.envOr("TOKEN_NAME", string("Token"));
         string memory symbol = vm.envOr("TOKEN_SYMBOL", string("TKN"));
+        // Feature flags (deploy-time, not runtime): by default the token is configured
+        // byte-identically on every chain — WETH stays unset, so ETH wrapping is
+        // disabled until the authority calls setWeth. DIFFERENT_PER_CHAIN=1 declares the
+        // deployment intentionally diverges per chain and primes the local WETH.
+        bool differentPerChain = vm.envOr("DIFFERENT_PER_CHAIN", false);
+        // FEATURE_POSITIONS=1 deploys/registers the per-asset EIP-4626 position modules
+        // (requires WETH_VAULT/USDC_VAULT); default off so deployers only pay for what
+        // they wire.
+        bool featurePositions = vm.envOr("FEATURE_POSITIONS", false);
 
         ChainConfig memory local = currentChain();
+        address wethConfig = differentPerChain ? local.weth : address(0);
         ChainConfig[] memory all = chains();
 
         vm.startBroadcast(deployer);
@@ -241,7 +251,7 @@ contract DeployModularScript is Script {
         if (!coreProxy.primed()) {
             coreProxy.prime(
                 type(ModularTokenCore).creationCode,
-                abi.encode(authority, abi.encode(deployer), deployer, name, symbol, local.weth)
+                abi.encode(authority, abi.encode(deployer), deployer, name, symbol, wethConfig)
             );
         }
         ModularTokenCore core = ModularTokenCore(payable(address(coreProxy)));
@@ -302,11 +312,11 @@ contract DeployModularScript is Script {
             if (core.margin(IERC20(local.weth)) == 0) core.addMargin(IERC20(local.weth), 3);
             if (core.margin(IERC20(local.usdc)) == 0) core.addMargin(IERC20(local.usdc), 2);
 
-            // Optional EIP-4626 reserve positions. Modules are per-asset but shared:
-            // one canonical instance per asset vaults for every core, so the per-asset
-            // salt gives every project the same module address for the same vault.
-            address wethVault = vm.envOr("WETH_VAULT", address(0));
-            address usdcVault = vm.envOr("USDC_VAULT", address(0));
+            // Optional EIP-4626 reserve positions (FEATURE_POSITIONS=1). Modules are
+            // per-asset but shared: one canonical instance per asset vaults for every
+            // core, so the per-asset salt gives every project the same module address.
+            address wethVault = featurePositions ? vm.envOr("WETH_VAULT", address(0)) : address(0);
+            address usdcVault = featurePositions ? vm.envOr("USDC_VAULT", address(0)) : address(0);
             if (wethVault != address(0)) {
                 _registerPosition(core, IERC20(local.weth), IERC4626(wethVault), "POSITION_MODULE_WETH");
             }

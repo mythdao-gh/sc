@@ -133,6 +133,12 @@ contract DeployScript is Script {
         string memory name = vm.envOr("TOKEN_NAME", string("Token"));
         string memory symbol = vm.envOr("TOKEN_SYMBOL", string("TKN"));
         bytes32 proxySalt = proxySaltFor(name, symbol);
+        // Feature flag (deploy-time, not runtime): by default the token is configured
+        // byte-identically on every chain — WETH stays unset, so ETH wrapping is
+        // disabled until the owner calls setWeth. DIFFERENT_PER_CHAIN=1 declares the
+        // deployment intentionally diverges per chain and primes the local WETH.
+        bool differentPerChain = vm.envOr("DIFFERENT_PER_CHAIN", false);
+        address wethConfig = differentPerChain ? local.weth : address(0);
 
         vm.startBroadcast(deployer);
 

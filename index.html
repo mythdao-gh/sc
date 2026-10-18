@@ -214,6 +214,7 @@
                 <label>Salt <input name="salt" type="text" value="token" autocomplete="off" required /></label>
                 <label>Name <input name="name" type="text" value="Token" required /></label>
                 <label>Symbol <input name="symbol" type="text" value="TKN" required /></label>
+                <label class="checkbox-label"><input name="perchain" type="checkbox" /> Per-chain config (enable ETH wrapping with this chain's WETH; the deployment then differs per chain)</label>
                 <output class="form-result" id="deploy-predicted" aria-live="polite">—</output>
                 <p class="field-help" id="deploy-estimate"></p>
                 <button class="button button-primary" type="submit">Deploy</button>

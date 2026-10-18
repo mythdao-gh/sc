@@ -1004,6 +1004,7 @@ async function deployModularFromWallet(
   name: string,
   symbol: string,
   saltText: string,
+  perChain: boolean,
   targetChain: ReturnType<typeof getSupportedChain> & object,
 ): Promise<void> {
   if (!walletClient || !account) throw new Error("Connect a wallet before deploying.");
@@ -1080,12 +1081,15 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
 
   const topologyField = form.elements.namedItem("topology");
   const modular = topologyField instanceof HTMLSelectElement && topologyField.value === "modular";
+  const perChainField = form.elements.namedItem("perchain");
+  const perChain = perChainField instanceof HTMLInputElement && perChainField.checked;
   if (modular) {
-    await deployModularFromWallet(owner, name, symbol, saltText, targetChain);
+    await deployModularFromWallet(owner, name, symbol, saltText, perChain, targetChain);
     return;
   }
 
-  const weth = wethForChain(targetChain.id);
+  // Feature flag: default deployments are byte-identical per chain (no WETH primed).
+  const weth = perChain ? wethForChain(targetChain.id) : zeroAddress;
   const config = encodeAbiParameters(
     [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
     [owner, name, symbol, weth],
@@ -1112,6 +1116,8 @@ function attachDeployHandlers(): void {
   const saltInput = form.elements.namedItem("salt");
   const nameInput = form.elements.namedItem("name");
   const symbolInput = form.elements.namedItem("symbol");
+  const perChainInput = form.elements.namedItem("perchain");
+  if (perChainInput instanceof HTMLInputElement) perChainInput.checked = urlConfig.perChain === true;
   if (saltInput instanceof HTMLInputElement) saltInput.value = urlConfig.salt;
   if (nameInput instanceof HTMLInputElement) nameInput.value = urlConfig.name;
   if (symbolInput instanceof HTMLInputElement) symbolInput.value = urlConfig.symbol;

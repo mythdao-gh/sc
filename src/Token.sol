@@ -15,6 +15,9 @@ import {PrimedForwarder} from "./utils/PrimedForwarder.sol";
 contract Token is ERC20Crosschain, Ownable, ERC2771Context {
     error WethNotConfigured();
     error EthSendFailed();
+    error WethAlreadySet();
+
+    event WethSet(address indexed weth);
     error UnexpectedCall();
 
     mapping(address => uint256) public margin;
@@ -62,6 +65,16 @@ contract Token is ERC20Crosschain, Ownable, ERC2771Context {
 
     function _contextSuffixLength() internal view override(Context, ERC2771Context) returns (uint256) {
         return ERC2771Context._contextSuffixLength();
+    }
+
+    /// @notice Enable ETH wrapping by pointing at the chain's WETH. One-way: the default
+    ///         deployment is byte-identical on every chain (no WETH primed); the owner
+    ///         opts in later, or the deploy script primes it when DIFFERENT_PER_CHAIN=1.
+    function setWeth(address weth_) external onlyOwner {
+        if (weth != address(0)) revert WethAlreadySet();
+        if (weth_ == address(0)) revert WethNotConfigured();
+        weth = weth_;
+        emit WethSet(weth_);
     }
 
     function addChain(address gateway, uint256 chainId) external onlyOwner {
