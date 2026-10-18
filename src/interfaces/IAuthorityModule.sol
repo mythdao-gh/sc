@@ -13,6 +13,12 @@ interface IAuthorityModule {
         external
         view
         returns (bool);
+
+    /// @notice Where the core's deposit fees go. Returning the authority itself lets the
+    ///         authority accumulate and redistribute (role splits, stake-weighted
+    ///         governance payouts); returning address(0) burns fees (value accrues to
+    ///         all holders — the permissionless mode).
+    function feeRecipient(address core) external view returns (address);
 }
 
 /// @notice Optional bootstrap hook: a core calls this from its constructor (and during

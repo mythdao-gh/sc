@@ -24,6 +24,11 @@ contract OwnedAuthority is IAuthorityModule {
         ownerOf[msg.sender] = owner_;
     }
 
+    /// @dev The owner-fee base: fees go to the core's single defined recipient — its owner.
+    function feeRecipient(address core) external view returns (address) {
+        return ownerOf[core];
+    }
+
     function isAuthorized(address core, address caller, bytes4, bytes calldata) external view returns (bool) {
         address owner = ownerOf[core];
         if (owner == address(0)) revert CoreNotClaimed(core);

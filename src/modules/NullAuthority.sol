@@ -13,6 +13,12 @@ contract NullAuthority is IAuthorityModule {
         return true;
     }
 
+    /// @dev Permissionless mode has no fee recipient: the core burns fees, so their
+    ///      value accrues to every holder proportionally.
+    function feeRecipient(address) external pure returns (address) {
+        return address(0);
+    }
+
     function isAuthorized(address, address, bytes4, bytes calldata) external pure returns (bool) {
         return false;
     }

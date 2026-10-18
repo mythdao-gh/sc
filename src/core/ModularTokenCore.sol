@@ -23,7 +23,6 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     event ModuleRegistered(address indexed module, uint256 capabilities);
     event PositionModuleRegistered(IERC20 indexed asset, IPositionModule indexed module);
     event AuthorityUpdated(IAuthorityModule indexed previous, IAuthorityModule indexed next);
-    event FeeRecipientUpdated(address indexed previous, address indexed next);
     event ModuleSetFinalized();
     event WethSet(address indexed weth);
 
@@ -59,7 +58,6 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     uint256 public constant MODULE_MINT_CAP = 1_000_000_000_000_000_000;
 
     IAuthorityModule public authority;
-    address public feeRecipient;
     bool public moduleSetFinalized;
     /// @notice Wrapped-native asset used for transparent ETH deposits/withdrawals.
     address public weth;
@@ -93,7 +91,6 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         if (address(authority_).code.length == 0) revert InvalidAuthority();
         if (initialHolder == address(0)) revert InvalidAddress();
         authority = authority_;
-        feeRecipient = initialHolder;
         weth = weth_;
         // Multi-tenant authorities (e.g. OwnedAuthority) learn their per-core owner here.
         // The claim is keyed by msg.sender; when fronted by a proxy it is routed through
@@ -156,6 +153,15 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         }
     }
 
+    /// @dev Fees go wherever the authority directs: a defined recipient, the authority
+    ///      itself (role splits / stake-weighted payouts), or nowhere — a zero recipient
+    ///      burns the fee, so value accrues to every holder (permissionless mode).
+    function _mintFee(uint256 fee) internal {
+        if (fee == 0) return;
+        address recipient = authority.feeRecipient(address(this));
+        if (recipient != address(0)) _mint(recipient, fee);
+    }
+
     function positionModuleCount() external view returns (uint256) {
         return positionModules.length;
     }
@@ -179,12 +185,6 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         if (weth_ == address(0)) revert WethNotConfigured();
         weth = weth_;
         emit WethSet(weth_);
-    }
-
-    function setFeeRecipient(address next) external onlyAuthority {
-        if (next == address(0)) revert InvalidAddress();
-        emit FeeRecipientUpdated(feeRecipient, next);
-        feeRecipient = next;
     }
 
     /// @notice One-way freeze of the module set. Every registered position module must
@@ -311,7 +311,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         uint256 received = asset.balanceOf(address(this)) - beforeBalance;
         if (received != amount) revert UnexpectedBalanceDelta(asset, amount, received);
 
-        _mint(feeRecipient, fee);
+        _mintFee(fee);
         _mint(target, minted);
     }
 
@@ -381,7 +381,7 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         IWETH(w).deposit{value: amount}();
         uint256 received = wethToken.balanceOf(address(this)) - beforeBalance;
         if (received != amount) revert UnexpectedBalanceDelta(wethToken, amount, received);
-        _mint(feeRecipient, fee);
+        _mintFee(fee);
         _mint(target, minted);
     }
 

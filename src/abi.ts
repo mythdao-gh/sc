@@ -239,13 +239,6 @@ export const modularCoreAbi = [
   },
   {
     type: "function",
-    name: "feeRecipient",
-    stateMutability: "view",
-    inputs: [],
-    outputs: [{ name: "", type: "address" }],
-  },
-  {
-    type: "function",
     name: "managedAssets",
     stateMutability: "view",
     inputs: [{ name: "asset", type: "address" }],
@@ -382,6 +375,14 @@ export const bridgeModuleAbi = [
 
 /** Authority adapters: OwnedAuthority exposes owner(); NullAuthority exposes isNullAuthority. */
 export const authorityAbi = [
+  {
+    type: "function",
+    name: "feeRecipient",
+    stateMutability: "view",
+    inputs: [{ name: "core", type: "address" }],
+    outputs: [{ name: "", type: "address" }],
+  },
+
   {
     type: "function",
     name: "isNullAuthority",

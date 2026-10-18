@@ -53,9 +53,10 @@ contract ModularTokenAuthorityTest is Test {
         );
     }
 
-    function test_initialSupplyAndFeeRecipientGoToInitialHolder() public view {
+    function test_initialSupplyToHolderAndFeeRecipientFromAuthority() public view {
         assertEq(token.balanceOf(address(this)), token.totalSupply());
-        assertEq(token.feeRecipient(), address(this));
+        // Fees route through the authority module: OwnedAuthority pays the owner.
+        assertEq(authority.feeRecipient(address(token)), address(this));
     }
 
     function test_adminOpsRequireAuthority() public {
@@ -65,7 +66,7 @@ contract ModularTokenAuthorityTest is Test {
         vm.expectRevert();
         token.registerModule(address(position), ModuleCapabilities.POSITION_MANAGER);
         vm.expectRevert();
-        token.setFeeRecipient(ALICE);
+        token.setWeth(ALICE);
         vm.expectRevert();
         token.finalizeModuleSet();
         vm.expectRevert();
@@ -191,7 +192,7 @@ contract ModularTokenAuthorityTest is Test {
         vm.expectRevert();
         token.setAuthority(authority, "");
         vm.expectRevert();
-        token.setFeeRecipient(ALICE);
+        token.setWeth(ALICE);
 
         // User flows are untouched.
         vm.startPrank(ALICE);
@@ -227,7 +228,7 @@ contract ModularTokenAuthorityTest is Test {
         vm.expectRevert();
         token.subMargin(underlying, 1);
         vm.expectRevert();
-        token.setFeeRecipient(caller);
+        token.setWeth(caller);
         vm.stopPrank();
     }
 
@@ -316,5 +317,41 @@ contract ModularTokenAuthorityTest is Test {
         vm.prank(ALICE);
         vm.expectRevert();
         bare.setWeth(address(weth));
+    }
+
+    /// @notice RoleAuthority is its own fee recipient and splits payouts across the
+    ///         configured recipients pro-rata by basis points.
+    function test_roleAuthoritySplitsFees() public {
+        RoleAuthority roles = new RoleAuthority();
+        address[] memory ops = new address[](0);
+        ModularTokenCore roleToken = new ModularTokenCore(
+            address(0),
+            abi.encode(roles, abi.encode(address(this), ops), address(this), "RoleToken", "ROLE", address(0))
+        );
+        roleToken.addMargin(underlying, 3);
+
+        address[] memory recipients = new address[](2);
+        recipients[0] = ALICE;
+        recipients[1] = MULTISIG;
+        uint256[] memory shares = new uint256[](2);
+        shares[0] = 7_000;
+        shares[1] = 3_000;
+        roles.setFeeSplit(address(roleToken), recipients, shares);
+
+        // Generate fee revenue: fees accumulate at the authority.
+        underlying.mint(address(roleToken), 10 ether);
+        underlying.mint(ALICE, 1 ether);
+        vm.startPrank(ALICE);
+        underlying.approve(address(roleToken), 1 ether);
+        roleToken.deposit(underlying, 1 ether, ALICE, ALICE);
+        vm.stopPrank();
+        uint256 fees = roleToken.balanceOf(address(roles));
+        assertGt(fees, 0);
+
+        uint256 aliceBefore = roleToken.balanceOf(ALICE);
+        roles.distribute(address(roleToken), roleToken);
+        assertEq(roleToken.balanceOf(ALICE), aliceBefore + fees * 7_000 / 10_000);
+        assertEq(roleToken.balanceOf(MULTISIG), fees - fees * 7_000 / 10_000, "last recipient takes the remainder");
+        assertEq(roleToken.balanceOf(address(roles)), 0);
     }
 }

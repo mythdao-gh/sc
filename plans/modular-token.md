@@ -246,3 +246,24 @@ isAuthorized, ETH/WETH wrapping), 7b `c0e5ebb` (per-asset shared positions), 7d 
 `95616bc` (PrimedForwarder: vanilla CREATE2 + prime, no CREATE3/delegatecall; regular-call
 forwarding with ERC-2771 sender suffix; funds cross the boundary via call value and
 pullFrom; authority claims route through the proxy so the user-facing address is the key).
+
+## Phase 8 — Fee recipient as a property of the authority module
+
+Fee distribution moves out of the core into the authority, so complicated setups work
+through the authority seam instead of a single core-side address.
+
+1. **Interface**: `IAuthorityModule.feeRecipient(core) view returns (address)`. The core
+   mints deposit fees to that address (zero address = burn the fee: value accrues to all
+   holders — the NullAuthority/permissionless mode). The core's own `feeRecipient` storage
+   and `setFeeRecipient` are removed.
+2. **OwnedAuthority** is the owner-fee base: fees go to the single defined recipient
+   (the core's owner).
+3. **RoleAuthority** splits fees across configured recipients (admin-set shares, in bps):
+   it is its own fee recipient and `distribute(core, token)` pays out its balance pro-rata.
+4. **GovernanceAuthority**: per-core staking pools over an arbitrary stake token;
+   authority checks resolve to the core's designated governor; fees accumulate at the
+   authority and pay out pro-rata by stake (reward-per-token accounting). Fee relay
+   submodules decide the payout token: `DirectFeeRelay` pays fees in the core's token
+   (setups that use the fee token directly), `UniswapFeeRelay` swaps fees into the stake
+   token via Uniswap V3 first (more complex setups). Relays are per-core replaceable by
+   the governor.
