@@ -120,8 +120,9 @@ contract DeployModularForkTest is Test, DeployModularScript {
         vm.setEnv("DEPLOYER", vm.toString(second));
         vm.setEnv("TOKEN_NAME", "CopyCoin");
         vm.setEnv("TOKEN_SYMBOL", "COPY");
-        vm.setEnv("ADAPTER_ADDRESS", vm.toString(canonicalAdapter));
-        vm.setEnv("BRIDGE_ADDRESS", vm.toString(canonicalBridge));
+        // Lazy shared reuse: name the first deployer as the shared operator; the script
+        // detects the canonical bridge and adapter itself and reuses them.
+        vm.setEnv("SHARED_OPERATOR", vm.toString(DEPLOYER));
         run();
 
         // Only the second core was deployed (primed proxy + its implementation); every

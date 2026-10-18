@@ -206,6 +206,11 @@ REPORT_DATE=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
 } | tee "$SAVE"
 
 json_entries=()
+# Totals across chains per scenario column (gas in units, cost in wei).
+total_legacy_gas=0; total_legacy_cost=0; total_legacy_reuse_gas=0; total_legacy_reuse_cost=0
+total_modular_gas=0; total_modular_cost=0; total_modular_reuse_gas=0; total_modular_reuse_cost=0
+total_handoff_gas=0; total_handoff_cost=0; total_minimal_gas=0; total_minimal_cost=0
+total_shared_gas=0; total_shared_cost=0
 for cfg in "${CHAINS[@]}"; do
   name=$(field "$cfg" 1)
   id=$(field "$cfg" 2)
@@ -231,16 +236,12 @@ for cfg in "${CHAINS[@]}"; do
   # A separate fork avoids the forked-state cache edges reused forks hit on new accounts.
   start_fork "$url" "$id" || { echo "$name: fork failed" >&2; continue; }
   run_script "$name-infra" "script/DeployModular.s.sol" "$id" "$DEPLOYER_KEY" PROFILE=infra >/dev/null || true
-  shared_adapter=$(grep -oE "adapter: 0x[0-9a-fA-F]{40}" "/tmp/estimate-$name-infra.log" 2>/dev/null | tail -1 | cut -d' ' -f2)
-  shared_bridge=$(grep -oE "bridge: 0x[0-9a-fA-F]{40}" "/tmp/estimate-$name-infra.log" 2>/dev/null | tail -1 | cut -d' ' -f2)
-  shared_gas=0; shared_cost=0
-  if [[ -n "$shared_adapter" && -n "$shared_bridge" ]]; then
-    # Only the core (plus its module registration and margins) is deployed; every
-    # module — authority, bridge, adapter — is shared with the existing deployment.
-    read -r shared_gas shared_cost < <(run_script "$name-shared" "script/DeployModular.s.sol" "$id" "$DEPLOYER2_KEY" \
-      DEPLOYER="$DEPLOYER2" TOKEN_NAME=CopyCoin TOKEN_SYMBOL=COPY \
-      ADAPTER_ADDRESS="$shared_adapter" BRIDGE_ADDRESS="$shared_bridge") || true
-  fi
+  # Only the core (plus its module registration and margins) is deployed; every
+  # module — authority, bridge, adapter — is shared with the existing deployment.
+  # SHARED_OPERATOR names the infra deployer; the script detects and reuses the
+  # canonical shared modules itself (lazy reuse).
+  read -r shared_gas shared_cost < <(run_script "$name-shared" "script/DeployModular.s.sol" "$id" "$DEPLOYER2_KEY" \
+    DEPLOYER="$DEPLOYER2" TOKEN_NAME=CopyCoin TOKEN_SYMBOL=COPY SHARED_OPERATOR="$DEPLOYER") || true
   stop_fork
 
   # --- modular minimal: fresh fork ---
@@ -259,6 +260,13 @@ for cfg in "${CHAINS[@]}"; do
 
   shared_native=$(native "${shared_cost:-0}")
   cell() { printf '%s gas · %.6f ETH (%s)' "$1" "$2" "$(usd "$2")"; }
+  total_legacy_gas=$((total_legacy_gas + ${legacy_gas:-0})); total_legacy_cost=$((total_legacy_cost + ${legacy_cost:-0}))
+  total_legacy_reuse_gas=$((total_legacy_reuse_gas + ${legacy_reuse_gas:-0})); total_legacy_reuse_cost=$((total_legacy_reuse_cost + ${legacy_reuse_cost:-0}))
+  total_modular_gas=$((total_modular_gas + ${modular_gas:-0})); total_modular_cost=$((total_modular_cost + ${modular_cost:-0}))
+  total_modular_reuse_gas=$((total_modular_reuse_gas + ${modular_reuse_gas:-0})); total_modular_reuse_cost=$((total_modular_reuse_cost + ${modular_reuse_cost:-0}))
+  total_handoff_gas=$((total_handoff_gas + ${handoff_gas:-0})); total_handoff_cost=$((total_handoff_cost + ${handoff_cost:-0}))
+  total_minimal_gas=$((total_minimal_gas + ${minimal_gas:-0})); total_minimal_cost=$((total_minimal_cost + ${minimal_cost:-0}))
+  total_shared_gas=$((total_shared_gas + ${shared_gas:-0})); total_shared_cost=$((total_shared_cost + ${shared_cost:-0}))
   echo "| $name | $(cell "${legacy_gas:-0}" "$legacy_native") | $(cell "${legacy_reuse_gas:-0}" "$legacy_reuse_native") | $(cell "${modular_gas:-0}" "$modular_native") | $(cell "${modular_reuse_gas:-0}" "$modular_reuse_native") | $(cell "${handoff_gas:-0}" "$handoff_native") | $(cell "${minimal_gas:-0}" "$minimal_native") | $(cell "${shared_gas:-0}" "$shared_native") |" | tee -a "$SAVE"
 
   usd_of() { [[ -n "$ETH_PRICE_USD" ]] && printf '%.2f' "$(echo "${1:-0} * $ETH_PRICE_USD" | bc -l)" || echo "0"; }
@@ -266,6 +274,10 @@ for cfg in "${CHAINS[@]}"; do
 done
 
 {
+  # Totals row: all four chains combined, per scenario, in gas · ETH · USD.
+  cell() { printf '%s gas · %.6f ETH (%s)' "$1" "$2" "$(usd "$2")"; }
+  echo
+  echo "| TOTAL (all chains) | $(cell "$total_legacy_gas" "$(native "$total_legacy_cost")") | $(cell "$total_legacy_reuse_gas" "$(native "$total_legacy_reuse_cost")") | $(cell "$total_modular_gas" "$(native "$total_modular_cost")") | $(cell "$total_modular_reuse_gas" "$(native "$total_modular_reuse_cost")") | $(cell "$total_handoff_gas" "$(native "$total_handoff_cost")") | $(cell "$total_minimal_gas" "$(native "$total_minimal_cost")") | $(cell "$total_shared_gas" "$(native "$total_shared_cost")") |"
   echo
   echo "Each cell is gas used · native cost (ETH on all four chains) · USD at the measured ETH price."
   echo "\"reuse\" re-runs the same script where the topology already exists: zero transactions remain."
@@ -281,7 +293,17 @@ done
 
 mkdir -p "$(dirname "$JSON")"
 {
-  printf '{\n  "generatedAt": "%s",\n  "ethPriceUsd": "%s",\n  "chains": [\n' "$REPORT_DATE" "$ETH_PRICE_USD"
+  usd_of() { [[ -n "$ETH_PRICE_USD" ]] && printf '%.2f' "$(echo "${1:-0} * $ETH_PRICE_USD" | bc -l)" || echo "0"; }
+  printf '{\n  "generatedAt": "%s",\n  "ethPriceUsd": "%s",\n' "$REPORT_DATE" "$ETH_PRICE_USD"
+  printf '  "totals": {"legacy":{"fresh":{"gas":%s,"native":"%s","usd":"%s"},"reuse":{"gas":%s,"native":"%s","usd":"%s"}},"modular":{"fresh":{"gas":%s,"native":"%s","usd":"%s"},"reuse":{"gas":%s,"native":"%s","usd":"%s"},"handoff":{"gas":%s,"native":"%s","usd":"%s"},"minimal":{"fresh":{"gas":%s,"native":"%s","usd":"%s"}},"sharedAdapter":{"gas":%s,"native":"%s","usd":"%s"}}},\n' \
+    "$total_legacy_gas" "$(native "$total_legacy_cost")" "$(usd_of "$(native "$total_legacy_cost")")" \
+    "$total_legacy_reuse_gas" "$(native "$total_legacy_reuse_cost")" "$(usd_of "$(native "$total_legacy_reuse_cost")")" \
+    "$total_modular_gas" "$(native "$total_modular_cost")" "$(usd_of "$(native "$total_modular_cost")")" \
+    "$total_modular_reuse_gas" "$(native "$total_modular_reuse_cost")" "$(usd_of "$(native "$total_modular_reuse_cost")")" \
+    "$total_handoff_gas" "$(native "$total_handoff_cost")" "$(usd_of "$(native "$total_handoff_cost")")" \
+    "$total_minimal_gas" "$(native "$total_minimal_cost")" "$(usd_of "$(native "$total_minimal_cost")")" \
+    "$total_shared_gas" "$(native "$total_shared_cost")" "$(usd_of "$(native "$total_shared_cost")")"
+  printf '  "chains": [\n'
   local_count=${#json_entries[@]}
   for i in "${!json_entries[@]}"; do
     sep=","; [[ "$i" == "$((local_count - 1))" ]] && sep=""

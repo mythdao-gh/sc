@@ -263,6 +263,20 @@ contract DeployModularScript is Script {
         // can share. Overrides skip deployment and all of their one-time registrations.
         address adapterOverride = vm.envOr("ADAPTER_ADDRESS", address(0));
         address bridgeOverride = vm.envOr("BRIDGE_ADDRESS", address(0));
+        // Lazy shared reuse: SHARED_OPERATOR names the operator whose canonical bridge
+        // and adapter this deployment reuses when they already exist on this chain, so a
+        // second deployer never pays for shared infrastructure twice. Exact overrides win.
+        address sharedOperator = vm.envOr("SHARED_OPERATOR", address(0));
+        if (sharedOperator != address(0)) {
+            if (adapterOverride == address(0)) {
+                address candidate = adapterAddressFor(local, sharedOperator);
+                if (candidate.code.length > 0) adapterOverride = candidate;
+            }
+            if (bridgeOverride == address(0)) {
+                address candidate = create2Address(BRIDGE_SALT, bridgeInitCode(sharedOperator));
+                if (candidate.code.length > 0) bridgeOverride = candidate;
+            }
+        }
         if (!minimal) {
             bridge = bridgeOverride != address(0)
                 ? ERC7786BridgeModule(bridgeOverride)

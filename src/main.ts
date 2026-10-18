@@ -1008,10 +1008,9 @@ async function deployModularFromWallet(
   targetChain: ReturnType<typeof getSupportedChain> & object,
 ): Promise<void> {
   if (!walletClient || !account) throw new Error("Connect a wallet before deploying.");
-  const authorityInit = concat([
-    OWNED_AUTHORITY_CREATION_BYTECODE,
-    encodeAbiParameters([{ type: "address" }], [owner]),
-  ]);
+  // OwnedAuthority is constructorless: bare creation code → the canonical shared
+  // address, so every deployment reuses the one existing authority module.
+  const authorityInit = OWNED_AUTHORITY_CREATION_BYTECODE;
   const client = readClient;
   if (!client) throw new Error("The selected network has no readable RPC client.");
   const weth = wethForChain(targetChain.id);
