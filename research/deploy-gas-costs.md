@@ -1,13 +1,16 @@
 # Deployment gas cost report
 
-Measured: 2026-10-17 15:06:09 UTC — exact gas from broadcast receipts on fresh anvil forks.
+Measured: 2026-10-18 15:06:50 UTC — exact gas from broadcast receipts on fresh anvil forks.
+ETH price: $2452.67
 
 | chain | legacy fresh | legacy reuse | modular fresh | modular reuse | handoff | minimal fresh | shared modules |
 |---|---|---|---|---|---|---|---|
-| mainnet | 6805304 gas · 0.000401 ETH ($0.98) | 0 gas · 0.000000 ETH ($0.00) | 9830548 gas · 0.000505 ETH ($1.24) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000004 ETH ($0.01) | 5317928 gas · 0.000292 ETH ($0.72) | 5103707 gas · 0.000244 ETH ($0.60) |
-| optimism | 6804872 gas · 0.000000 ETH ($0.00) | 0 gas · 0.000000 ETH ($0.00) | 9830116 gas · 0.000000 ETH ($0.00) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000000 ETH ($0.00) | 5317712 gas · 0.005318 ETH ($13.04) | 5103275 gas · 0.000000 ETH ($0.00) |
-| arbitrum | 6805268 gas · 0.000096 ETH ($0.24) | 0 gas · 0.000000 ETH ($0.00) | 9830512 gas · 0.000104 ETH ($0.26) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000000 ETH ($0.00) | 5317928 gas · 0.000066 ETH ($0.16) | 5103707 gas · 0.000014 ETH ($0.03) |
-| base | 6804884 gas · 0.006839 ETH ($16.77) | 0 gas · 0.000000 ETH ($0.00) | 9830128 gas · 0.009879 ETH ($24.23) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000000 ETH ($0.00) | 5317712 gas · 0.005344 ETH ($13.11) | 5103275 gas · 0.000031 ETH ($0.08) |
+| mainnet | 6867969 gas · 0.000509 ETH ($1.25) | 0 gas · 0.000000 ETH ($0.00) | 9853178 gas · 0.000727 ETH ($1.78) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000006 ETH ($0.01) | 5340514 gas · 0.000376 ETH ($0.92) | 5126337 gas · 0.000317 ETH ($0.78) |
+| optimism | 6867537 gas · 0.000000 ETH ($0.00) | 0 gas · 0.000000 ETH ($0.00) | 9852962 gas · 0.009853 ETH ($24.17) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000000 ETH ($0.00) | 5340514 gas · 0.005341 ETH ($13.10) | 5126121 gas · 0.000000 ETH ($0.00) |
+| arbitrum | 6867933 gas · 0.000096 ETH ($0.24) | 0 gas · 0.000000 ETH ($0.00) | 9853142 gas · 0.000105 ETH ($0.26) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000000 ETH ($0.00) | 5340514 gas · 0.000066 ETH ($0.16) | 5126337 gas · 0.000014 ETH ($0.03) |
+| base | 6867549 gas · 0.006902 ETH ($16.93) | 0 gas · 0.000000 ETH ($0.00) | 9852974 gas · 0.009902 ETH ($24.29) | 0 gas · 0.000000 ETH ($0.00) | 87652 gas · 0.000000 ETH ($0.00) | 5340514 gas · 0.005367 ETH ($13.16) | 5126121 gas · 0.000028 ETH ($0.07) |
+
+| TOTAL (all chains) | 27470988 gas · 0.007507 ETH ($18.41) | 0 gas · 0.000000 ETH ($0.00) | 39412256 gas · 0.020587 ETH ($50.49) | 0 gas · 0.000000 ETH ($0.00) | 350608 gas · 0.000006 ETH ($0.01) | 21362056 gas · 0.011150 ETH ($27.35) | 20504916 gas · 0.000359 ETH ($0.88) |
 
 Each cell is gas used · native cost (ETH on all four chains) · USD at the measured ETH price.
 "reuse" re-runs the same script where the topology already exists: zero transactions remain.
@@ -19,23 +22,3 @@ entire fresh-deploy cost for every subsequent user of the same deployment.
 
 On Optimism/Arbitrum/Base the sequencer additionally charges an L1 data fee per
 transaction (small, market-dependent) that is not included above.
-
-Note: optimism's modular-fresh row merges a split first run (fork transport flake; receipts accumulated across the idempotent rerun).
-
-## What reuse saves
-
-Gas is the durable metric (stable across runs); native/USD costs track the fork block's
-gas price. The token/core front a vanilla-CREATE2 primed forwarder (constant initcode)
-that CREATEs the implementation itself when primed, so every scenario includes the proxy
-deploy + prime.
-
-- **Same-script reuse** on a chain where the topology exists: 0 gas (idempotent skips).
-- **Shared modules** (a second deployer deploys only their core: proxy + prime; authority,
-  bridge, and adapter are shared): ≈5.10M gas vs ≈9.83M full — a 48% saving.
-- **Permissionless reuse** after the handoff: 0 gas for every subsequent user — the entire
-  fresh-deploy cost is saved.
-- **Legacy vs modular full**: +3.03M gas per chain (+44%) buys the multi-tenant module set;
-  the minimal modular profile (5.32M gas) is 22% cheaper than legacy while staying
-  modular-ready. Sharing existing modules is even cheaper than a fresh minimal deploy.
-- **Chain-stable addresses**: the proxy's initcode is constant (configuration is primed
-  post-deploy), so the user-facing token address is identical on every chain.
