@@ -201,8 +201,14 @@ The private-deployment pipeline is the reference implementation:
 
 ### 4.4 Layout
 
+The package lives **inside this repo** for now (decided): an npm-workspaces
+`packages/` layout, with the root package gaining `"workspaces":
+["packages/*"]` so the dashboard imports `@gkgo/contract-api` directly with no
+publishing step. Extraction to a standalone repo stays possible later — nothing
+in the package may import from outside `packages/contract-api`.
+
 ```text
-contract-api/
+packages/contract-api/
   package.json            # name @gkgo/contract-api, MIT, tsup build, exports:
                           #   "." core, "./railgun" RAILGUN entry (peer deps)
   src/
@@ -258,9 +264,10 @@ core.
 
 ## 7. Risks & open questions
 
-- **Repo location / publishing.** Recommendation: sibling repo
-  `~/Code/gkgo/contract-api` consumed via a `file:` dependency during
-  development, published to npm under `@gkgo` when stable. Confirm scope/name.
+- **Repo location / publishing.** **Decided:** inside this repo at
+  `packages/contract-api` (npm workspaces). Publishing to npm under `@gkgo`
+  is deferred until the API stabilizes; the package must stay import-clean
+  (no repo-internal imports) so extraction is a `git mv`, not a refactor.
 - **Optimism gap.** No RAILGUN support on chain 10 — privacy mode is a 3-chain
   feature unless RAILGUN adds Optimism.
 - **UX cost of privacy.** 20–30s proving time, 0.25% unshield fee each way,
