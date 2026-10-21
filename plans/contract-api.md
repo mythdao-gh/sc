@@ -1,6 +1,14 @@
 # `@gkgo/contract-api` — Abstracted contract interactions, with RAILGUN privacy
 
-Status: **planned** (not started). This document is the design source of truth.
+Status: **Phases A–E implemented** (commits 299ce26, b547287, 435eae8, c4fe90a,
+0461a98). One deliberate deferral: the real RAILGUN engine bootstrap in the
+dashboard (`resolveRailgunFunding` in src/privacy.ts currently throws a clear
+error unless the e2e hook provides a funding source) — wiring
+`startRailgunEngine` + wallet-from-signature + QuickSync needs live
+POI/broadcaster validation and is the follow-up tracked below. All context
+logic is validated against the real SDK's type surface and mock-driven unit
+tests; the private-deployment pipeline is e2e-tested on Anvil with a mock
+funding source that really funds the ephemeral deployer.
 
 ## 1. Goal
 
