@@ -361,10 +361,15 @@ shipped), Fully private (this phase: Relay Adapt batch + broadcaster).
 ### Work items
 
 - [x] PrimedForwarder v2 signature-gated prime + tests
-- [ ] Re-anchor deterministic addresses + refresh the gas report (initcode
+- [x] Re-anchor deterministic addresses + refresh the gas report (initcode
       changes move every proxy/impl address)
-- [ ] WakuBroadcasterClient adapter behind the package's BroadcasterClient
+- [x] WakuBroadcasterClient adapter behind the package's BroadcasterClient
       interface (discovery, fee selection, BroadcasterTransaction)
-- [ ] RailgunContext: broadcaster-fee unshielding for zero-spend batches
-- [ ] Dashboard: "Fully private" mode — generate D, precompute/display
+- [x] RailgunContext: broadcaster fee handling for zero-spend batches — the
+      fee is a private output in the proof (not an unshield), with
+      feeTokenDetails plumbed into the SDK's iterative gas estimation
+- [x] Dashboard: "Fully private" mode — generate D, precompute/display
       addresses, build the batch, execute via RailgunContext
+- [ ] Live-network validation of the broadcaster path (Waku peering + a real
+      shielded balance) — all logic is unit/fork/e2e-tested with mocks, but
+      the Waku network path has no local harness
