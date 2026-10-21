@@ -16,6 +16,8 @@ export interface RailgunExecutionInput {
   calls: ContractCall[];
   /** Broadcaster fee; undefined means self-signed submission. */
   broadcasterFee?: RailgunERC20AmountRecipient;
+  /** The broadcaster's fee terms, for iterative fee resolution at estimate time. */
+  feeTokenDetails?: { tokenAddress: string; feePerUnitGas: bigint };
   sendWithPublicWallet: boolean;
   minGasLimit?: bigint;
 }
@@ -24,6 +26,8 @@ export interface PopulatedRailgunTransaction {
   to: Address;
   data: Hex;
   value?: bigint;
+  /** Nullifiers of the spent notes — Broadcaster submission needs them. */
+  nullifiers?: string[];
 }
 
 /** A base-token unshield: native token out of the shielded balance to `to`. */
@@ -65,6 +69,14 @@ export interface BroadcasterClient {
   submit(tx: PopulatedRailgunTransaction): Promise<Hex>;
 }
 
+/** Broadcaster selection: the fee recipient (baked into the proof) + submitter. */
+export interface BroadcasterSelection {
+  client: BroadcasterClient;
+  fee: RailgunERC20AmountRecipient;
+  /** Token fee terms, fed back into gas estimation (iterative fee resolution). */
+  feeTokenDetails: { tokenAddress: string; feePerUnitGas: bigint };
+}
+
 export interface RailgunContextDeps {
   chainId: number;
   /** The user's RAILGUN wallet address (0zk…); outputs re-shield to it. */
@@ -74,7 +86,7 @@ export interface RailgunContextDeps {
   /** Unshield fee in basis points (RAILGUN charges 25 = 0.25%). */
   unshieldFeeBps: bigint;
   /** Broadcaster submission; falls back to selfSubmit when absent. */
-  broadcaster?: { client: BroadcasterClient; fee: RailgunERC20AmountRecipient };
+  broadcaster?: BroadcasterSelection;
   /** Self-signed submission; used only when no broadcaster is configured. */
   selfSubmit?: (tx: PopulatedRailgunTransaction) => Promise<Hex>;
   minGasLimit?: bigint;

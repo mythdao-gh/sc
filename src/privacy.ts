@@ -154,3 +154,94 @@ export async function resolveRailgunFunding(
   const { bootstrapRailgunFunding } = await import("./railgun-session");
   return bootstrapRailgunFunding({ chain, ...deps });
 }
+
+// --- Fully-private batch execution (Phase F) ---
+
+type RailgunExecutorHook = (calls: ContractCall[]) => Promise<`0x${string}`[]>;
+
+declare global {
+  interface Window {
+    /** Test hook: e2e injects a Relay Adapt stand-in here. */
+    __contractApiExecutor?: RailgunExecutorHook;
+  }
+}
+
+export interface FullyPrivateOpts extends RailgunFundingDeps {
+  chain: Chain;
+  batch: { proxyAddress: Address; calls: ContractCall[] };
+  /** ERC-20 the broadcaster fee is paid in (the chain's wrapped base token). */
+  feeTokenAddress: Address;
+  onStage?: (stage: string, phase: string) => void;
+}
+
+/**
+ * Executes the fully-private deployment batch: estimate with the broadcaster's
+ * fee terms, select a broadcaster, prove, and submit via Waku — nothing the
+ * user controls appears on-chain. The e2e hook plays Relay Adapt.
+ */
+export async function executeFullyPrivateBatch(opts: FullyPrivateOpts): Promise<`0x${string}`[]> {
+  const stage = opts.onStage ?? ((): void => undefined);
+  if (typeof window !== "undefined" && window.__contractApiExecutor) {
+    return window.__contractApiExecutor(opts.batch.calls);
+  }
+  const { bootstrapRailgunSession, calculateBroadcasterFee } = await import("./railgun-session");
+  const { selectBroadcaster, createWakuBroadcasterClient } = await import("@gkgo/contract-api/railgun");
+
+  stage("session", "prepared");
+  const session = await bootstrapRailgunSession({ ...opts });
+
+  // The broadcaster's fee terms drive the fee calculation, so select first.
+  stage("broadcaster", "prepared");
+  const { broadcaster, feePerUnitGas } = await selectBroadcaster(
+    opts.chain.id,
+    opts.feeTokenAddress,
+    (s) => stage("broadcaster", s),
+  );
+
+  // Estimate the batch with the broadcaster's fee terms so the SDK resolves
+  // the fee iteratively; the final fee amount is fixed before proving.
+  stage("estimate", "prepared");
+  const gasEstimate = await session.sdk.estimateCrossContractCalls({
+    unshieldAmounts: [],
+    shieldRecipients: [],
+    calls: opts.batch.calls,
+    sendWithPublicWallet: false,
+    feeTokenDetails: { tokenAddress: opts.feeTokenAddress, feePerUnitGas },
+  });
+  const fees = await opts.publicClient.estimateFeesPerGas();
+  const feeAmount = await calculateBroadcasterFee({
+    feeTokenAddress: opts.feeTokenAddress,
+    feePerUnitGas,
+    gasEstimate,
+    publicClient: opts.publicClient,
+  });
+  const selection = {
+    client: createWakuBroadcasterClient({
+      chainId: opts.chain.id,
+      broadcaster,
+      overallBatchMinGasPrice: fees.maxFeePerGas,
+    }),
+    fee: {
+      tokenAddress: opts.feeTokenAddress,
+      amount: feeAmount,
+      recipientAddress: broadcaster.railgunAddress,
+    },
+    feeTokenDetails: { tokenAddress: opts.feeTokenAddress, feePerUnitGas },
+  };
+
+  stage("execute", "prepared");
+  const context = session.contextWith(selection);
+  const txHashes: `0x${string}`[] = [];
+  const iterator = context.execute(opts.batch.calls, {
+    onProgress: (p) => stage("proving", `${Math.round(p * 100)}%`),
+  });
+  let step = await iterator.next();
+  while (!step.done) {
+    const event = step.value;
+    if (event.phase === "failed") throw event.error;
+    if (event.phase === "submitted") txHashes.push(event.txHash);
+    stage("execute", event.phase);
+    step = await iterator.next();
+  }
+  return step.value.txHashes.length > 0 ? step.value.txHashes : txHashes;
+}

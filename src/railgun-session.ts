@@ -2,6 +2,7 @@ import {
   keccak256,
   type Address,
   type Chain,
+  type Hex,
   type PublicClient,
   type WalletClient,
 } from "viem";
@@ -11,8 +12,20 @@ import {
   createRailgunSdk,
   networkNameForChain,
   unshieldFeeBpsForChain,
+  type BroadcasterSelection,
   type FundingSource,
 } from "@gkgo/contract-api/railgun";
+
+export interface RailgunSession {
+  sdk: ReturnType<typeof createRailgunSdk>;
+  railgunAddress: string;
+  chainId: number;
+  publicClient: PublicClient;
+  unshieldFeeBps: bigint;
+  selfSubmit: (tx: { to: Address; data: Hex; value?: bigint }) => Promise<Hex>;
+  /** Build the execution context, optionally with a broadcaster selection. */
+  contextWith: (broadcaster?: BroadcasterSelection) => ReturnType<typeof createRailgunContext>;
+}
 
 /**
  * Fixed derivation message: one wallet signature deterministically derives both
@@ -25,6 +38,30 @@ const RAILGUN_DERIVATION_MESSAGE =
 
 /** The engine is a page-lifetime singleton. */
 let engineStarted = false;
+
+/**
+ * The broadcaster fee for a transaction: the broadcaster's per-gas token rate
+ * times the estimated gas, via the wallet SDK's fee calculator.
+ */
+export async function calculateBroadcasterFee(opts: {
+  feeTokenAddress: Address;
+  feePerUnitGas: bigint;
+  gasEstimate: bigint;
+  publicClient: PublicClient;
+}): Promise<bigint> {
+  const { calculateBroadcasterFeeERC20Amount } = await import("@railgun-community/wallet");
+  const fees = await opts.publicClient.estimateFeesPerGas();
+  const fee = calculateBroadcasterFeeERC20Amount(
+    { tokenAddress: opts.feeTokenAddress, feePerUnitGas: opts.feePerUnitGas },
+    {
+      evmGasType: 2, // EVMGasType.Type2 — EIP-1559 chains
+      gasEstimate: opts.gasEstimate,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    },
+  );
+  return fee.amount;
+}
 
 export interface RailgunBootstrapOpts {
   chain: Chain;
@@ -43,11 +80,20 @@ export interface RailgunBootstrapOpts {
  * signature-derived wallet, provider load, QuickSync balance refresh — and
  * returns a FundingSource for private deployments.
  *
- * Submission is self-signed by the connected wallet for now: the funding
- * unshield is publicly linked to it. Broadcaster submission (full anonymity)
- * is the tracked follow-up; the quote notes surface the caveat.
+ * Submission is self-signed by the connected wallet unless a broadcaster is
+ * selected for the context at execute time (full anonymity via Waku).
  */
+export async function bootstrapRailgunSession(opts: RailgunBootstrapOpts): Promise<RailgunSession> {
+  return bootstrapRailgunFundingInner(opts);
+}
+
+/** Funding-source view of the session (private-deploy pipeline, Phase C). */
 export async function bootstrapRailgunFunding(opts: RailgunBootstrapOpts): Promise<FundingSource> {
+  const session = await bootstrapRailgunFundingInner(opts);
+  return session.contextWith();
+}
+
+async function bootstrapRailgunFundingInner(opts: RailgunBootstrapOpts): Promise<RailgunSession> {
   const networkName = networkNameForChain(opts.chain.id);
   if (!networkName) throw new Error(`RAILGUN is not available on chain ${opts.chain.id}.`);
   const status = opts.onStatus ?? ((): void => undefined);
@@ -117,21 +163,33 @@ export async function bootstrapRailgunFunding(opts: RailgunBootstrapOpts): Promi
     railgunAddress: info.railgunAddress,
   });
 
-  return createRailgunContext({
-    chainId: opts.chain.id,
-    railgunAddress: info.railgunAddress,
+  const selfSubmit = (tx: { to: Address; data: Hex; value?: bigint }): Promise<Hex> =>
+    opts.walletClient.sendTransaction({
+      account: opts.account,
+      chain: opts.chain,
+      to: tx.to,
+      data: tx.data,
+      value: tx.value,
+    });
+
+  return {
     sdk,
+    railgunAddress: info.railgunAddress,
+    chainId: opts.chain.id,
     publicClient: opts.publicClient,
     unshieldFeeBps: unshieldFeeBpsForChain(opts.chain.id),
-    // Self-signed until broadcaster selection is wired: the submitting wallet
-    // is visible on-chain (quote notes surface the caveat).
-    selfSubmit: (tx) =>
-      opts.walletClient.sendTransaction({
-        account: opts.account,
-        chain: opts.chain,
-        to: tx.to,
-        data: tx.data,
-        value: tx.value,
+    selfSubmit,
+    contextWith: (broadcaster?: BroadcasterSelection) =>
+      createRailgunContext({
+        chainId: opts.chain.id,
+        railgunAddress: info.railgunAddress,
+        sdk,
+        publicClient: opts.publicClient,
+        unshieldFeeBps: unshieldFeeBpsForChain(opts.chain.id),
+        broadcaster,
+        // Self-signed fallback: the submitting wallet is visible on-chain
+        // (the quote notes surface the caveat).
+        selfSubmit,
       }),
-  });
+  };
 }

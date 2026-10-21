@@ -70,4 +70,40 @@ contract CreateXForkTest is Test {
         assertEq(token.owner(), DEPLOYER);
         assertEq(token.totalSupply(), 1_000_000_000_000_000_000);
     }
+
+    /// @notice Fully-private deployment (plan, Phase F): a relayer (standing in for
+    ///         RAILGUN's Relay Adapt) runs the whole batch — CreateX deployCreate2 plus
+    ///         the signature-gated prime — and the deployer key only ever signs. The
+    ///         proxy address depends on the deployer baked into the initcode, not on
+    ///         msg.sender, so the address is identical to a direct deployment.
+    function test_fork_fullyPrivateBatchViaRelayer() public {
+        uint256 deployerKey = 0xD15EA5E;
+        address deployerAddress = vm.addr(deployerKey);
+        address relayer = address(0xBEEF);
+
+        bytes memory proxyCode = abi.encodePacked(type(PrimedForwarder).creationCode, abi.encode(deployerAddress));
+        address predicted = create2Address(PROXY_SALT, proxyCode);
+        vm.assume(predicted.code.length == 0);
+
+        // Step 1 of the batch: the relayer deploys the proxy through CreateX.
+        vm.prank(relayer);
+        address proxyAddr = ICreateX(CREATEX).deployCreate2(PROXY_SALT, proxyCode);
+        assertEq(proxyAddr, predicted);
+
+        // Step 2: the relayer primes with the deployer's EIP-191 signature over
+        // (proxy, creationCode, config) — the deployer never sends a transaction.
+        PrimedForwarder proxy = PrimedForwarder(payable(proxyAddr));
+        bytes memory config = abi.encode(deployerAddress, "Token", "TKN", MAINNET_WETH);
+        bytes32 payloadHash =
+            keccak256(abi.encode(proxyAddr, keccak256(type(Token).creationCode), keccak256(config)));
+        bytes32 ethSigned = keccak256(abi.encodePacked("\x19Ethereum Signed Message:\n32", payloadHash));
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(deployerKey, ethSigned);
+        vm.prank(relayer);
+        address impl = proxy.prime(type(Token).creationCode, config, abi.encodePacked(r, s_, v));
+        assertEq(impl, implAddressFor(proxyAddr));
+
+        Token token = Token(payable(proxyAddr));
+        assertEq(token.name(), "Token");
+        assertEq(token.owner(), deployerAddress, "the deployer key owns the token, not the relayer");
+    }
 }

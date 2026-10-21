@@ -108,6 +108,7 @@ export class RailgunContext implements InteractionContext {
       })),
       calls,
       broadcasterFee: sendWithPublicWallet ? undefined : broadcaster?.fee,
+      feeTokenDetails: sendWithPublicWallet ? undefined : broadcaster?.feeTokenDetails,
       sendWithPublicWallet,
       minGasLimit,
     };

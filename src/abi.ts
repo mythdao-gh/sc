@@ -449,6 +449,17 @@ export const primedForwarderAbi = [
   },
   {
     type: "function",
+    name: "prime",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "creationCode", type: "bytes" },
+      { name: "config", type: "bytes" },
+      { name: "signature", type: "bytes" },
+    ],
+    outputs: [{ name: "impl", type: "address" }],
+  },
+  {
+    type: "function",
     name: "primed",
     stateMutability: "view",
     inputs: [],

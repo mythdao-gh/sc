@@ -428,3 +428,48 @@ test("deploys privately: RAILGUN-funded ephemeral deployer signs, not the connec
   expect(funded.length).toBe(1);
   expect(funded[0].toLowerCase()).toBe(deployerOf.toLowerCase());
 });
+
+test("fully-private deploy builds the Relay Adapt batch with a one-time deployer key signature", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.addInitScript(() => {
+    const win = window as unknown as { __capturedBatch?: unknown[]; __contractApiExecutor?: unknown };
+    // Relay Adapt stand-in: capture the batch and pretend it mined.
+    win.__contractApiExecutor = async (calls: unknown[]) => {
+      win.__capturedBatch = calls;
+      return ["0x" + "ab".repeat(32)];
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+
+  const modeSelect = page.locator("#deploy-execution-mode");
+  await expect(modeSelect.locator("option[value=railgun-full]")).toBeEnabled();
+  await modeSelect.selectOption("railgun-full");
+  await page.locator("#deploy-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Token deployment confirmed (fully private).", { timeout: 30_000 });
+
+  const result = await page.locator("#deploy-result").textContent();
+  const match = result?.match(/Address: (0x[a-fA-F0-9]{40})/);
+  expect(match).not.toBeNull();
+  const proxyAddress = match![1];
+
+  // The batch: [deployCreate2, prime(sig)]. The prime targets the precomputed
+  // proxy and carries a signature from a one-time deployer key.
+  const batch = await page.evaluate(() => (window as unknown as { __capturedBatch: { to: string; data: string }[] }).__capturedBatch);
+  expect(batch.length).toBe(2);
+  expect(batch[0].to).toBe("0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed"); // CreateX
+  expect(batch[1].to.toLowerCase()).toBe(proxyAddress.toLowerCase());
+  const { decodeFunctionData, keccak256, encodeAbiParameters, recoverMessageAddress } = await import("viem");
+  const { primedForwarderAbi } = await import("../../src/abi.ts");
+  const decoded = decodeFunctionData({ abi: primedForwarderAbi, data: batch[1].data as `0x${string}` });
+  const [creationCode, config, signature] = decoded.args as [`0x${string}`, `0x${string}`, `0x${string}`];
+  const payloadHash = keccak256(
+    encodeAbiParameters(
+      [{ type: "address" }, { type: "bytes32" }, { type: "bytes32" }],
+      [proxyAddress as `0x${string}`, keccak256(creationCode), keccak256(config)],
+    ),
+  );
+  const deployer = await recoverMessageAddress({ message: { raw: payloadHash }, signature });
+  // The privacy property: the deployer key is fresh — not the connected wallet.
+  expect(deployer.toLowerCase()).not.toBe(owner.toLowerCase());
+});

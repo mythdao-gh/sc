@@ -30,12 +30,15 @@ import {
   tokenAbi,
 } from "./abi";
 import { createDirectContext } from "@gkgo/contract-api";
+import { generatePrivateKey } from "viem/accounts";
 import {
   createEphemeralWallet,
   deployPrivately,
+  executeFullyPrivateBatch,
   isPrivacySupported,
   resolveRailgunFunding,
 } from "./privacy";
+import { buildPrivateDeployBatch } from "./private-batch";
 import { formatEvmV1 } from "./interop";
 import {
   AUTHORITY_SALT,
@@ -685,10 +688,12 @@ async function refreshCreateXAvailability(): Promise<void> {
 function renderPrivacyGate(): void {
   const select = byId<HTMLSelectElement>("deploy-execution-mode");
   const help = byId<HTMLElement>("deploy-privacy-help");
-  const railgunOption = select.querySelector<HTMLOptionElement>("option[value=railgun]");
   const supported = isPrivacySupported(chainId);
-  if (railgunOption) railgunOption.disabled = !supported;
-  if (!supported && select.value === "railgun") select.value = "direct";
+  for (const value of ["railgun", "railgun-full"]) {
+    const option = select.querySelector<HTMLOptionElement>(`option[value=${value}]`);
+    if (option) option.disabled = !supported;
+  }
+  if (!supported && select.value !== "direct") select.value = "direct";
   help.hidden = supported;
   help.textContent = supported
     ? ""
@@ -1112,6 +1117,54 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   // Privacy mode: RAILGUN funds an ephemeral deployer, and the unchanged
   // deployment flow runs from it (same salts, same canonical addresses).
   const modeField = form.elements.namedItem("executionMode");
+
+  // Fully-private mode: Relay Adapt executes the whole batch (deploy + prime
+  // with a one-time deployer key's signature) — nothing the user controls
+  // appears on-chain; addresses are precomputed before anything is sent.
+  if (modeField instanceof HTMLSelectElement && modeField.value === "railgun-full") {
+    if (!isPrivacySupported(chainId)) {
+      throw new Error("Fully-private deployment is not available on this network (RAILGUN covers Ethereum, Arbitrum and Base).");
+    }
+    if (!provider || !readClient || !walletClient || !account) {
+      throw new Error("Connect a wallet before deploying.");
+    }
+    const rpcUrl = getRpcUrl(targetChain.id);
+    if (!rpcUrl) throw new Error("Fully-private deployment needs a configured RPC URL for this network.");
+    const deployerKey = generatePrivateKey();
+    const weth = perChain ? wethForChain(targetChain.id) : zeroAddress;
+    const batch = await buildPrivateDeployBatch({
+      name,
+      symbol,
+      salt: saltText,
+      owner,
+      weth,
+      topology: modular ? "modular" : "legacy",
+      deployerKey,
+      publicClient: readClient,
+    });
+    setStatus(`Fully-private deploy: the token will live at ${shortenAddress(batch.proxyAddress)} (precomputed).`, "info");
+    const txHashes = await executeFullyPrivateBatch({
+      chain: targetChain,
+      batch,
+      rpcUrl,
+      publicClient: readClient,
+      walletClient,
+      account,
+      feeTokenAddress: wethForChain(targetChain.id),
+      onStage: (stage: string, phase: string) => setStatus(`RAILGUN ${stage}: ${phase}`, "info"),
+    });
+    lastDeployment = {
+      address: batch.proxyAddress,
+      hash: txHashes[txHashes.length - 1] ?? ("0x" as Hash),
+      chainId: chainId ?? targetChain.id,
+      viaCreateX: true,
+    };
+    renderDeploymentResult(lastDeployment);
+    setStatus("Token deployment confirmed (fully private).", "success");
+    addActivity(`Token deployed at ${shortenAddress(batch.proxyAddress)} via RAILGUN Relay Adapt`, "success");
+    return;
+  }
+
   if (modeField instanceof HTMLSelectElement && modeField.value === "railgun") {
     if (!isPrivacySupported(chainId)) {
       throw new Error("Private deployment is not available on this network (RAILGUN covers Ethereum, Arbitrum and Base).");

@@ -71,7 +71,9 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
         [],
         input.calls.map((c) => ({ to: c.to, data: c.data, value: c.value ?? 0n })),
         originalGasDetails,
-        undefined, // feeTokenDetails: broadcaster fee handled via broadcasterFee param
+        // The broadcaster's fee terms let the SDK resolve the fee iteratively
+        // during estimation; the fee itself is a private output in the proof.
+        input.feeTokenDetails ?? undefined,
         input.sendWithPublicWallet,
         input.minGasLimit ?? null,
       );
@@ -126,6 +128,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
         to: tx.to as Address,
         data: tx.data as Hex,
         value: tx.value,
+        nullifiers: response.nullifiers ?? undefined,
       };
       return populated;
     },
