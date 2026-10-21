@@ -1,16 +1,16 @@
 # Deployment gas cost report
 
-Measured: 2026-10-18 17:16:36 UTC — exact gas from broadcast receipts on fresh anvil forks.
+Measured: 2026-10-21 18:11:29 UTC — exact gas from broadcast receipts on fresh anvil forks.
 ETH price: $2452.67
 
 | chain | legacy fresh | legacy reuse | modular fresh | modular reuse | handoff | minimal fresh | shared modules |
 |---|---|---|---|---|---|---|---|
-| mainnet | 6867969 gas · 0.000484 ETH ($1.19) | 0 gas · 0.000000 ETH ($0.00) | 9837197 gas · 0.000587 ETH ($1.44) | 0 gas · 0.000000 ETH ($0.00) | 85630 gas · 0.000005 ETH ($0.01) | 5326577 gas · 0.000328 ETH ($0.80) | 5065636 gas · 0.000313 ETH ($0.77) |
-| optimism | 6867537 gas · 0.006868 ETH ($16.84) | 0 gas · 0.000000 ETH ($0.00) | 9836981 gas · 0.009837 ETH ($24.13) | 0 gas · 0.000000 ETH ($0.00) | 85630 gas · 0.000000 ETH ($0.00) | 5326577 gas · 0.000000 ETH ($0.00) | 5065420 gas · 0.000000 ETH ($0.00) |
-| arbitrum | 6867933 gas · 0.000096 ETH ($0.24) | 0 gas · 0.000000 ETH ($0.00) | 9837161 gas · 0.000105 ETH ($0.26) | 0 gas · 0.000000 ETH ($0.00) | 85630 gas · 0.000000 ETH ($0.00) | 5326577 gas · 0.000066 ETH ($0.16) | 5065636 gas · 0.000014 ETH ($0.03) |
-| base | 6867549 gas · 0.000038 ETH ($0.09) | 0 gas · 0.000000 ETH ($0.00) | 9836993 gas · 0.009886 ETH ($24.25) | 0 gas · 0.000000 ETH ($0.00) | 85630 gas · 0.000000 ETH ($0.00) | 5326577 gas · 0.005353 ETH ($13.13) | 5065420 gas · 0.000027 ETH ($0.07) |
+| mainnet | 7059115 gas · 0.001000 ETH ($2.45) | 0 gas · 0.000000 ETH ($0.00) | 10028299 gas · 0.001447 ETH ($3.55) | 0 gas · 0.000000 ETH ($0.00) | 85674 gas · 0.000011 ETH ($0.03) | 5517613 gas · 0.000631 ETH ($1.55) | 5256738 gas · 0.000681 ETH ($1.67) |
+| optimism | 7058683 gas · 0.007059 ETH ($17.31) | 0 gas · 0.000000 ETH ($0.00) | 10028083 gas · 0.000000 ETH ($0.00) | 0 gas · 0.000000 ETH ($0.00) | 85674 gas · 0.000000 ETH ($0.00) | 5517613 gas · 0.000000 ETH ($0.00) | 5256522 gas · 0.000000 ETH ($0.00) |
+| arbitrum | 7059079 gas · 0.000100 ETH ($0.25) | 0 gas · 0.000000 ETH ($0.00) | 10028263 gas · 0.000108 ETH ($0.26) | 0 gas · 0.000000 ETH ($0.00) | 85674 gas · 0.000000 ETH ($0.00) | 5517613 gas · 0.000069 ETH ($0.17) | 5256738 gas · 0.000014 ETH ($0.04) |
+| base | 7058695 gas · 0.000037 ETH ($0.09) | 0 gas · 0.000000 ETH ($0.00) | 10028095 gas · 0.000054 ETH ($0.13) | 0 gas · 0.000000 ETH ($0.00) | 85674 gas · 0.000000 ETH ($0.00) | 5517613 gas · 0.005545 ETH ($13.60) | 5256522 gas · 0.000032 ETH ($0.08) |
 
-| TOTAL (all chains) | 27470988 gas · 0.007486 ETH ($18.36) | 0 gas · 0.000000 ETH ($0.00) | 39348332 gas · 0.020415 ETH ($50.07) | 0 gas · 0.000000 ETH ($0.00) | 342520 gas · 0.000005 ETH ($0.01) | 21306308 gas · 0.005747 ETH ($14.10) | 20262112 gas · 0.000354 ETH ($0.87) |
+| TOTAL (all chains) | 28235572 gas · 0.008196 ETH ($20.10) | 0 gas · 0.000000 ETH ($0.00) | 40112740 gas · 0.001609 ETH ($3.95) | 0 gas · 0.000000 ETH ($0.00) | 342696 gas · 0.000011 ETH ($0.03) | 22070452 gas · 0.006245 ETH ($15.32) | 21026520 gas · 0.000727 ETH ($1.78) |
 
 Each cell is gas used · native cost (ETH on all four chains) · USD at the measured ETH price.
 "reuse" re-runs the same script where the topology already exists: zero transactions remain.

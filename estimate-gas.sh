@@ -38,7 +38,7 @@ JSON="${JSON:-public/deploy-gas.json}"
 ALL_CHAINS=(
   "mainnet|1|https://ethereum.drpc.org"
   "optimism|10|https://optimism.drpc.org"
-  "arbitrum|42161|https://arbitrum.drpc.org"
+  "arbitrum|42161|https://arb1.arbitrum.io/rpc"
   "base|8453|https://base.drpc.org"
 )
 
@@ -73,10 +73,19 @@ start_fork() {
   # otherwise the readiness check would be answered by a stale fork with deployed state.
   lsof -ti "tcp:$PORT" 2>/dev/null | xargs kill 2>/dev/null || true
   sleep 1
+  # Pin the fork block a little behind the tip: forking at "latest" races the
+  # upstream's pruning window (drpc's arbitrum node answers "Unknown state" for
+  # the just-moved block), which flakes whole scenarios with -32603 errors.
+  local pin_block=""
+  local latest_hex
+  latest_hex=$(cast block-number --rpc-url "$url" 2>/dev/null || true)
+  if [[ -n "$latest_hex" && "$latest_hex" -gt 128 ]]; then
+    pin_block="--fork-block-number $((latest_hex - 64))"
+  fi
   for attempt in 1 2 3 4; do
     # --compute-units-per-second throttles anvil's upstream calls; public RPCs
     # rate-limit aggressively (optimism.io returned 429 at 2 cps; 8 cps is safe on drpc).
-    anvil --fork-url "$url" --port "$PORT" --silent --compute-units-per-second 8 \
+    anvil --fork-url "$url" $pin_block --port "$PORT" --silent --compute-units-per-second 8 \
       --timeout 120000 --retries 8 >/dev/null 2>&1 &
     ANVIL_PID=$!
     for _ in $(seq 1 180); do
@@ -161,14 +170,16 @@ run_script() {
   rm -rf "broadcast/$(basename "$script_path")/$chain_id" "cache/$(basename "$script_path")/$chain_id"
   [[ "$exit_code" == "0" ]] || echo "  WARNING: $label never exited cleanly; reporting partial totals" >&2
 
-  # Recovery path: a SIGKILLed forge never flushes receipts, but the fork mined the
-  # transactions. Sum gasUsed across every block mined since the fork started; the
-  # native cost uses the fork's current gas price (all our txs pay the same price).
-  local latest_block
+  # Integrity cross-check (always on): a SIGKILLed forge never flushes receipts,
+  # and a retried attempt skips already-deployed contracts, so the receipt sum
+  # can silently UNDERCOUNT. The fork's blocks are the complete record of what
+  # was actually mined since this scenario started — sum gasUsed across them
+  # and take the larger of the two. Native cost uses the fork's current gas
+  # price (all our txs pay the same price).
+  local latest_block scan_gas=0
   latest_block=$(cast block-number --rpc-url "http://127.0.0.1:$PORT" 2>/dev/null || echo 0)
-  if [[ "$total_gas" == "0" && "$start_block" != "0" && "$latest_block" -gt "$start_block" ]]; then
-    echo "  $label: receipts lost; recovering gas from fork blocks $((start_block + 1))..$latest_block" >&2
-    total_gas=$(node -e '
+  if [[ "$start_block" != "0" && "$latest_block" -gt "$start_block" ]]; then
+    scan_gas=$(node -e '
       const start = BigInt(process.argv[1]);
       const rpc = (method, params) => fetch("http://127.0.0.1:'"$PORT"'", {
         method: "POST", headers: { "content-type": "application/json" },
@@ -183,9 +194,13 @@ run_script() {
       }
       console.log(gas.toString());
     ' "$start_block")
-    local price
-    price=$(cast gas-price --rpc-url "http://127.0.0.1:$PORT" 2>/dev/null || echo 0)
-    total_cost=$(echo "$total_gas * $price" | bc -l)
+    if [[ "$scan_gas" -gt "$total_gas" ]]; then
+      echo "  $label: receipts covered $total_gas gas but fork blocks show $scan_gas; using the block scan" >&2
+      total_gas=$scan_gas
+      local price
+      price=$(cast gas-price --rpc-url "http://127.0.0.1:$PORT" 2>/dev/null || echo 0)
+      total_cost=$(echo "$total_gas * $price" | bc -l)
+    fi
   fi
   echo "$total_gas $total_cost"
 }
