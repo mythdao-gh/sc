@@ -288,3 +288,83 @@ core.
   privacy warning when no Broadcaster serves the chain/fee token.
 - **Ephemeral deployer sweep.** Leftover native gas on the ephemeral EOA is
   unshield-linked to it only; sweeping back into RAILGUN keeps the trail cold.
+
+---
+
+## Phase F — Fully-private deployments through Relay Adapt (designed; contract primitive implemented)
+
+Verdict after research: **feasible**, and the earlier "private deployment ≠
+Relay Adapt" conclusion was wrong on the CreateX side. Three findings:
+
+1. **CreateX random-salt deploys are sender-independent.** Our brand-derived
+   salts guard to `keccak256(abi.encode(salt))` with no msg.sender binding
+   (fork-verified in test/CreateX.fork.t.sol), so `deployCreate2` from Relay
+   Adapt lands at the identical address as a direct deploy.
+2. **The PrimedForwarder deployer gate was the only real blocker**, and it is
+   not msg.sender-bound by necessity: the deployer is baked into initcode we
+   choose. PrimedForwarder v2 adds signature-gated priming (below), so the
+   deployer can be an unfunded, never-transacting, unlinkable one-time keypair
+   generated client-side.
+3. **Gas privacy needs a Broadcaster**, and the protocol is a concrete package:
+   `@railgun-community/waku-broadcaster-client-web` (Waku discovery + fee
+   quotes + `BroadcasterTransaction.create(...).send()`), with
+   `calculateBroadcasterFeeERC20Amount` from the wallet SDK. The broadcaster
+   fee is paid in an ERC-20 from the shielded balance inside the same
+   transaction; nothing the user controls ever appears on-chain.
+
+### PrimedForwarder v2: signature-gated priming
+
+`prime(bytes creationCode, bytes config, bytes signature)` joins the existing
+2-arg direct path (msg.sender == deployer, unchanged). With a non-empty
+signature, the deployer is recovered via EIP-191 over
+`keccak256(abi.encode(proxy, keccak256(creationCode), keccak256(config)))`;
+the recovered address must equal the immutable deployer. Binding to the proxy
+address prevents cross-proxy replay while staying chain-agnostic (the proxy
+address is chain-stable by construction, so one signature authorizes the same
+deployment on every chain). The batch stays squat-proof: a griefer can
+pre-deploy the proxy (our flow skips it idempotently) but cannot prime it
+without the deployer key.
+
+### The private batch (one RAILGUN cross-contract transaction)
+
+1. `CreateX.deployCreate2(proxySalt, initcode(deployer = D))` — skipped
+   client-side when the proxy already exists.
+2. `proxy.prime(creationCode, config, sig)` — config carries the FINAL
+   authority/owner/WETH/brand, so no authority-gated follow-up is needed for a
+   minimal deploy (prime straight onto NullAuthority for born-permissionless).
+
+Addresses are fully precomputable client-side (proxy = CREATE2 of salt +
+initcode(D); impl = CREATE(proxy, 1)) and are displayed before anything is
+sent. No ERC-20 flows except the broadcaster fee; no native value; every call
+executes with Relay Adapt as msg.sender, which is safe precisely because
+nothing in the batch authenticates msg.sender.
+
+Authority-gated *setup* calls (margins, links) cannot join the batch (they
+authenticate msg.sender, which is Relay Adapt). Options, in order of
+preference: prime the final configuration so setup is unnecessary; run setup
+in a follow-up transaction from the owner; or a future SignatureAuthority
+module that verifies owner signatures from trailing calldata.
+
+### Ownership privacy tiers (user-facing)
+
+- **Unlinked funding, public owner** — the prime config names the user's public
+  EOA as owner; only the funding/gas trail is private.
+- **Fully unlinked** — owner is a fresh key generated client-side; the token's
+  entire on-chain footprint is attributable to nobody. (Authority rotation
+  later requires that key.)
+
+### Dashboard modes
+
+Three execution modes: Public (direct), Private funding (ephemeral deployer,
+shipped), Fully private (this phase: Relay Adapt batch + broadcaster).
+
+### Work items
+
+- [x] PrimedForwarder v2 signature-gated prime + tests
+- [ ] Re-anchor deterministic addresses + refresh the gas report (initcode
+      changes move every proxy/impl address)
+- [ ] WakuBroadcasterClient adapter behind the package's BroadcasterClient
+      interface (discovery, fee selection, BroadcasterTransaction)
+- [ ] RailgunContext: broadcaster-fee unshielding for zero-spend batches
+- [ ] Dashboard: "Fully private" mode — generate D, precompute/display
+      addresses, build the batch, execute via RailgunContext

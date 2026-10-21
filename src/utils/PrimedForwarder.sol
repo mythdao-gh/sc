@@ -3,6 +3,8 @@ pragma solidity ^0.8.26;
 
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ECDSA} from "openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol";
 
 /// @notice A vanilla-CREATE2 primed forwarder. The proxy is deployed with constant
 ///         initcode (only its deployer is baked in), so its address is stable across
@@ -26,6 +28,7 @@ contract PrimedForwarder {
     error NotPrimed();
     error NotImplementation();
     error CreationFailed();
+    error InvalidSignature();
 
     event Primed(address indexed implementation, bytes config);
 
@@ -48,6 +51,26 @@ contract PrimedForwarder {
     ///         by the immutable deployer, exactly once.
     function prime(bytes memory creationCode, bytes memory config_) external returns (address impl) {
         if (msg.sender != deployer) revert NotDeployer();
+        return _prime(creationCode, config_);
+    }
+
+    /// @notice Signature-gated priming for private deployments: the deployer authorizes
+    ///         the exact (proxy, code, config) tuple with an EIP-191 signature, so a
+    ///         relayer (e.g. RAILGUN's Relay Adapt) can prime without being the deployer
+    ///         — the deployer key never funds or submits a transaction. The payload binds
+    ///         the proxy address (no cross-proxy replay) but not the chain (the proxy
+    ///         address is chain-stable, so one signature authorizes every chain).
+    function prime(bytes memory creationCode, bytes memory config_, bytes memory signature)
+        external
+        returns (address impl)
+    {
+        bytes32 payloadHash = keccak256(abi.encode(address(this), keccak256(creationCode), keccak256(config_)));
+        address recovered = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(payloadHash), signature);
+        if (recovered != deployer) revert InvalidSignature();
+        return _prime(creationCode, config_);
+    }
+
+    function _prime(bytes memory creationCode, bytes memory config_) private returns (address impl) {
         if (primed) revert AlreadyPrimed();
         primed = true;
         config = config_;

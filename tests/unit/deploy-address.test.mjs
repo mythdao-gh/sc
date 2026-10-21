@@ -34,10 +34,10 @@ function proxyInitCode(deployer) {
 // these addresses are identical on every chain regardless of per-chain configuration
 // (WETH, brand defaults). Implementations are CREATE(proxy, nonce 1).
 const forkDeployed = {
-  legacyProxy: "0xcA2AE4e4bf7e0C4884ce392Cadc9fc0EA63AbbaB",
-  legacyImpl: "0x52B77A099e56609F12a87b99628d6aD1d79bba0e",
-  coreProxy: "0x59B51DFaba11F38bB3fD4cB7A8Bd5754696feF53",
-  coreImpl: "0x4Bf28cFFDca7c8CcD847C65e393e1AbceF84e402",
+  legacyProxy: "0x7d4b2EfFaad59DfB5D8c984253deeaC6DA8B79C7",
+  legacyImpl: "0x895F713F4a21CB488859f2e1941ecF01f78B84f9",
+  coreProxy: "0xA28818f4B0FAf7d8bd4c9c83Eb00c2931773a0cD",
+  coreImpl: "0x6C0711276dDd8831600566db460Cc4cc309724B7",
   authority: "0x25dD7f69d37103E80196232fC71d0eAa3efA9EfE",
   nullAuthority: "0xCB1f49147b1C5930C4c078606B47CC89EF703531",
   bridge: "0x781898Beb958959CFc053Ccc62BEa21c66fd1A64",

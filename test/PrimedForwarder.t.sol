@@ -150,4 +150,62 @@ contract PrimedForwarderTest is Test {
         vm.expectRevert();
         core.addMargin(IERC20(address(0xBEEF)), 1);
     }
+
+    // --- Signature-gated priming (private deployments via a relayer) ---
+
+    uint256 internal constant DEPLOYER_KEY = 0xB0B5;
+    address internal immutable deployerKeyAddress = vm.addr(DEPLOYER_KEY);
+
+    function _primeSignature(PrimedForwarder target, bytes memory creationCode, bytes memory config_)
+        internal
+        view
+        returns (bytes memory)
+    {
+        bytes32 payloadHash = keccak256(abi.encode(address(target), keccak256(creationCode), keccak256(config_)));
+        bytes32 ethSigned = keccak256(abi.encodePacked("\x19Ethereum Signed Message:\n32", payloadHash));
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(DEPLOYER_KEY, ethSigned);
+        return abi.encodePacked(r, s_, v);
+    }
+
+    function test_signaturePrimeFromRelayer() public {
+        PrimedForwarder fresh = new PrimedForwarder(deployerKeyAddress);
+        bytes memory config_ = abi.encode(ALICE, "Priv", "PRV", address(0));
+        bytes memory signature = _primeSignature(fresh, type(Token).creationCode, config_);
+        // A relayer (not the deployer) primes with the deployer's signature.
+        vm.prank(ALICE);
+        address impl = fresh.prime(type(Token).creationCode, config_, signature);
+        assertTrue(fresh.primed());
+        assertEq(fresh.implementation(), impl);
+        assertEq(Token(payable(address(fresh))).name(), "Priv");
+    }
+
+    function test_signaturePrimeRejectsWrongSigner() public {
+        PrimedForwarder fresh = new PrimedForwarder(deployerKeyAddress);
+        bytes memory config_ = abi.encode(ALICE, "Priv", "PRV", address(0));
+        bytes32 payloadHash =
+            keccak256(abi.encode(address(fresh), keccak256(type(Token).creationCode), keccak256(config_)));
+        bytes32 ethSigned = keccak256(abi.encodePacked("\x19Ethereum Signed Message:\n32", payloadHash));
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(0xBEEF, ethSigned); // wrong key
+        vm.expectRevert(PrimedForwarder.InvalidSignature.selector);
+        fresh.prime(type(Token).creationCode, config_, abi.encodePacked(r, s_, v));
+    }
+
+    function test_signaturePrimeBoundToProxy() public {
+        PrimedForwarder first = new PrimedForwarder(deployerKeyAddress);
+        PrimedForwarder second = new PrimedForwarder(deployerKeyAddress);
+        bytes memory config_ = abi.encode(ALICE, "Priv", "PRV", address(0));
+        bytes memory signature = _primeSignature(first, type(Token).creationCode, config_);
+        // The signature was made for `first`; replaying it on `second` fails.
+        vm.expectRevert(PrimedForwarder.InvalidSignature.selector);
+        second.prime(type(Token).creationCode, config_, signature);
+    }
+
+    function test_signaturePrimeOnce() public {
+        PrimedForwarder fresh = new PrimedForwarder(deployerKeyAddress);
+        bytes memory config_ = abi.encode(ALICE, "Priv", "PRV", address(0));
+        fresh.prime(type(Token).creationCode, config_, _primeSignature(fresh, type(Token).creationCode, config_));
+        vm.prank(deployerKeyAddress);
+        vm.expectRevert(PrimedForwarder.AlreadyPrimed.selector);
+        fresh.prime(type(Token).creationCode, config_);
+    }
 }
