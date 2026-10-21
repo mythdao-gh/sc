@@ -17,4 +17,11 @@ export type {
 export { registerContext, resetContexts, availableContexts, resolveContext } from "./registry.js";
 export { DirectContext, directContextFactory, createDirectContext } from "./direct.js";
 export type { DirectContextDeps } from "./direct.js";
+export {
+  MulticallContext,
+  multicallContextFactory,
+  createMulticallContext,
+  MULTICALL3_ADDRESS,
+} from "./multicall.js";
+export type { MulticallContextDeps } from "./multicall.js";
 export { runPipeline } from "./pipeline.js";
