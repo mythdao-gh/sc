@@ -6,15 +6,15 @@ import {
   type RailgunERC20AmountRecipient,
   type TransactionGasDetails,
 } from "@railgun-community/shared-models";
-import {
-  gasEstimateForUnprovenCrossContractCalls,
-  generateCrossContractCallsProof,
-  populateProvedCrossContractCalls,
-  gasEstimateForUnprovenUnshieldBaseToken,
-  generateUnshieldBaseTokenProof,
-  populateProvedUnshieldBaseToken,
-  populateShield,
-} from "@railgun-community/wallet";
+// The wallet SDK is a Node-oriented package (touches `process` at module
+// scope) and heavy (zk proving stack) — it must never be statically imported
+// into a browser bundle. Load it lazily, once, on first use.
+type WalletSdk = typeof import("@railgun-community/wallet");
+let walletSdkPromise: Promise<WalletSdk> | undefined;
+function loadWalletSdk(): Promise<WalletSdk> {
+  walletSdkPromise ??= import("@railgun-community/wallet");
+  return walletSdkPromise;
+}
 import { networkNameForChain } from "./networks.js";
 import type { PopulatedRailgunTransaction, RailgunSdk } from "./types.js";
 
@@ -58,6 +58,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
 
   return {
     async estimateCrossContractCalls(input) {
+      const { gasEstimateForUnprovenCrossContractCalls } = await loadWalletSdk();
       const originalGasDetails = await gasDetailsFor(deps.publicClient, 0n);
       const { gasEstimate } = await gasEstimateForUnprovenCrossContractCalls(
         txidVersion,
@@ -78,6 +79,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
     },
 
     async proveCrossContractCalls(input, onProgress) {
+      const { generateCrossContractCallsProof } = await loadWalletSdk();
       const gasEstimate = await this.estimateCrossContractCalls(input);
       const gasDetails = await gasDetailsFor(deps.publicClient, gasEstimate);
       await generateCrossContractCallsProof(
@@ -99,6 +101,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
     },
 
     async populateCrossContractCalls(input) {
+      const { populateProvedCrossContractCalls } = await loadWalletSdk();
       const gasEstimate = await this.estimateCrossContractCalls(input);
       const gasDetails = await gasDetailsFor(deps.publicClient, gasEstimate);
       const response = await populateProvedCrossContractCalls(
@@ -128,6 +131,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
     },
 
     async estimateNativeUnshield(input) {
+      const { gasEstimateForUnprovenUnshieldBaseToken } = await loadWalletSdk();
       const originalGasDetails = await gasDetailsFor(deps.publicClient, 0n);
       const { gasEstimate } = await gasEstimateForUnprovenUnshieldBaseToken(
         txidVersion,
@@ -144,6 +148,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
     },
 
     async proveNativeUnshield(input, onProgress) {
+      const { generateUnshieldBaseTokenProof } = await loadWalletSdk();
       const gasEstimate = await this.estimateNativeUnshield(input);
       const gasDetails = await gasDetailsFor(deps.publicClient, gasEstimate);
       await generateUnshieldBaseTokenProof(
@@ -161,6 +166,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
     },
 
     async populateNativeUnshield(input) {
+      const { populateProvedUnshieldBaseToken } = await loadWalletSdk();
       const gasEstimate = await this.estimateNativeUnshield(input);
       const gasDetails = await gasDetailsFor(deps.publicClient, gasEstimate);
       const response = await populateProvedUnshieldBaseToken(
@@ -182,6 +188,7 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
     },
 
     async populateNativeShield(amount, fromWalletAddress) {
+      const { populateShield } = await loadWalletSdk();
       const response = await populateShield(
         txidVersion,
         networkName,

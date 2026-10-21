@@ -79,6 +79,7 @@ async function installEip6963Wallets(page: Page): Promise<void> {
           });
           const body = await response.json();
           if (body.error) {
+            console.error(`RPC-FAIL ${method} ${JSON.stringify(params).slice(0, 240)} :: ${body.error.message}`);
             const error = new Error(body.error.message ?? "RPC request failed") as Error & { code?: number };
             error.code = body.error.code;
             throw error;
@@ -102,6 +103,8 @@ async function installEip6963Wallets(page: Page): Promise<void> {
       makeProvider(ownerAddress, "Anvil Owner Wallet", "anvil-owner", false),
       makeProvider(recipientAddress, "Anvil Viewer Wallet", "anvil-viewer", false),
     ];
+    // Exposed for the private-deployment funding hook.
+    (window as unknown as { __anvilOwnerProvider: unknown }).__anvilOwnerProvider = wallets[0].provider;
 
     window.addEventListener("eip6963:requestProvider", () => {
       for (const wallet of wallets) {
@@ -359,4 +362,69 @@ test("deploys from the browser wallet with Forge-identical bytecode", async ({ p
   await expect(page.locator("#contract-address")).toHaveText(deployedAddress);
   await expect(page.locator("#token-name")).toHaveText("Copy Token");
   await expect(page.locator("#token-symbol")).toHaveText("COPY");
+});
+
+test("deploys privately: RAILGUN-funded ephemeral deployer signs, not the connected wallet", async ({ page }) => {
+  await installEip6963Wallets(page);
+  await page.addInitScript((ownerAddress: string) => {
+    const funded: string[] = [];
+    const win = window as unknown as {
+      __fundedAddresses: string[];
+      __anvilOwnerProvider: { request: (args: { method: string; params?: unknown[] }) => Promise<string> };
+      __contractApiFunding: () => Promise<unknown>;
+    };
+    win.__fundedAddresses = funded;
+    // Mock funding source: stands in for the RAILGUN context, but really funds
+    // the ephemeral deployer from the connected account so the deploy has gas.
+    win.__contractApiFunding = async () => ({
+      async *fund(to: string, amount: bigint) {
+        funded.push(to);
+        yield { phase: "prepared" };
+        const hash = await win.__anvilOwnerProvider.request({
+          method: "eth_sendTransaction",
+          params: [{ from: ownerAddress, to, value: `0x${amount.toString(16)}` }],
+        });
+        yield { phase: "submitted", txHash: hash };
+        yield { phase: "confirmed", txHash: hash };
+      },
+      async buildNativeShield(amount: bigint) {
+        // Sweep target stands in for the RAILGUN shield transaction.
+        return { to: "0x000000000000000000000000000000000000dEaD", data: "0x", value: amount };
+      },
+    });
+  }, owner);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+
+  const modeSelect = page.locator("#deploy-execution-mode");
+  await expect(modeSelect.locator("option[value=railgun]")).toBeEnabled();
+  await modeSelect.selectOption("railgun");
+  await page.locator("#deploy-form button[type=submit]").click();
+  // The final status is the sweep's: fund -> deploy -> sweep all completed.
+  await expect(page.locator("#status-notice")).toHaveText("RAILGUN sweep: confirmed", { timeout: 60_000 });
+
+  const result = await page.locator("#deploy-result").textContent();
+  const match = result?.match(/Address: (0x[a-fA-F0-9]{40})/);
+  expect(match).not.toBeNull();
+  const deployedAddress = match?.[1];
+  if (!deployedAddress) throw new Error("The deploy result did not contain an address.");
+
+  // The privacy property: the proxy's immutable deployer is the ephemeral EOA,
+  // not the connected wallet — and it matches the address the funding hook funded.
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_call",
+      params: [{ to: deployedAddress, data: toFunctionSelector("function deployer() view returns (address)") }, "latest"],
+    }),
+  });
+  const body = await response.json() as { result?: string };
+  const deployerOf = `0x${body.result?.slice(-40) ?? ""}`;
+  expect(deployerOf.toLowerCase()).not.toBe(owner.toLowerCase());
+  const funded = await page.evaluate(() => (window as unknown as { __fundedAddresses: string[] }).__fundedAddresses);
+  expect(funded.length).toBe(1);
+  expect(funded[0].toLowerCase()).toBe(deployerOf.toLowerCase());
 });

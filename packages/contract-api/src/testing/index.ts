@@ -75,6 +75,26 @@ export class MockContext implements InteractionContext {
     }
     return this.result;
   }
+
+  /** Mocked funding primitive (see FundingSource / runPrivateDeploy). */
+  async *fund(
+    _to: string,
+    _amount: bigint,
+  ): AsyncGenerator<ExecutionEvent, ExecutionResult> {
+    for (const event of this.events) {
+      yield event;
+      if (event.phase === "failed") throw event.error;
+    }
+    return this.result;
+  }
+
+  async buildNativeShield(amount: bigint, _from: string) {
+    return {
+      to: "0x9999999999999999999999999999999999999999" as const,
+      data: "0x" as const,
+      value: amount,
+    };
+  }
 }
 
 export function mockContextFactory(options: MockContextOptions = {}): ContextFactory {

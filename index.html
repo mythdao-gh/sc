@@ -215,6 +215,13 @@
                 <label>Name <input name="name" type="text" value="Token" required /></label>
                 <label>Symbol <input name="symbol" type="text" value="TKN" required /></label>
                 <label class="checkbox-label"><input name="perchain" type="checkbox" /> Per-chain config (enable ETH wrapping with this chain's WETH; the deployment then differs per chain)</label>
+                <label id="deploy-privacy-label">Execution mode
+                  <select name="executionMode" id="deploy-execution-mode">
+                    <option value="direct" selected>Public — your wallet signs and pays</option>
+                    <option value="railgun">Private via RAILGUN — funded from a shielded balance through an ephemeral deployer</option>
+                  </select>
+                </label>
+                <p class="field-help" id="deploy-privacy-help" hidden></p>
                 <output class="form-result" id="deploy-predicted" aria-live="polite">—</output>
                 <p class="field-help" id="deploy-estimate"></p>
                 <button class="button button-primary" type="submit">Deploy</button>

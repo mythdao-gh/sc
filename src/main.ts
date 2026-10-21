@@ -30,6 +30,12 @@ import {
   tokenAbi,
 } from "./abi";
 import { createDirectContext } from "@gkgo/contract-api";
+import {
+  createEphemeralWallet,
+  deployPrivately,
+  isPrivacySupported,
+  resolveRailgunFunding,
+} from "./privacy";
 import { formatEvmV1 } from "./interop";
 import {
   AUTHORITY_SALT,
@@ -671,7 +677,22 @@ async function refreshCreateXAvailability(): Promise<void> {
     mode.textContent = "Unable to check CreateX";
     explainer.textContent = "The network RPC could not confirm CreateX. Deployment is disabled until that check succeeds.";
   }
+  renderPrivacyGate();
   updateDeployControls();
+}
+
+/** Private deployment is offered only where RAILGUN exists (not Optimism). */
+function renderPrivacyGate(): void {
+  const select = byId<HTMLSelectElement>("deploy-execution-mode");
+  const help = byId<HTMLElement>("deploy-privacy-help");
+  const railgunOption = select.querySelector<HTMLOptionElement>("option[value=railgun]");
+  const supported = isPrivacySupported(chainId);
+  if (railgunOption) railgunOption.disabled = !supported;
+  if (!supported && select.value === "railgun") select.value = "direct";
+  help.hidden = supported;
+  help.textContent = supported
+    ? ""
+    : "Private deployment is unavailable on this network (RAILGUN covers Ethereum, Arbitrum and Base — not Optimism).";
 }
 
 function renderDeploymentResult(result: DeploymentResult): void {
@@ -1087,11 +1108,64 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   const modular = topologyField instanceof HTMLSelectElement && topologyField.value === "modular";
   const perChainField = form.elements.namedItem("perchain");
   const perChain = perChainField instanceof HTMLInputElement && perChainField.checked;
+
+  // Privacy mode: RAILGUN funds an ephemeral deployer, and the unchanged
+  // deployment flow runs from it (same salts, same canonical addresses).
+  const modeField = form.elements.namedItem("executionMode");
+  if (modeField instanceof HTMLSelectElement && modeField.value === "railgun") {
+    if (!isPrivacySupported(chainId)) {
+      throw new Error("Private deployment is not available on this network (RAILGUN covers Ethereum, Arbitrum and Base).");
+    }
+    if (!provider) throw new Error("Connect a wallet before deploying.");
+    const funding = await resolveRailgunFunding(targetChain);
+    const ephemeral = createEphemeralWallet(targetChain, provider);
+    const priorClient = walletClient;
+    const priorAccount = account;
+    setStatus("RAILGUN: funding an ephemeral deployer from the shielded balance…", "info");
+    await deployPrivately(
+      {
+        funding,
+        publicClient: readClient as never,
+        ephemeral,
+        chain: targetChain,
+        fundAmount: parseEther("0.01"),
+        deploy: async (deployer: Address) => {
+          // SAFETY: the ephemeral wallet client is a viem WalletClient keyed by
+          // the ephemeral account; WriteClient is the dashboard's alias for
+          // the same shape (a write-capable viem client).
+          walletClient = ephemeral.walletClient as unknown as WriteClient;
+          account = deployer;
+          if (modular) {
+            await deployModularFromWallet(owner, name, symbol, saltText, perChain, targetChain);
+          } else {
+            await deployLegacy(owner, name, symbol, saltText, perChain, targetChain);
+          }
+        },
+      },
+      (stage: string, phase: string) => setStatus(`RAILGUN ${stage}: ${phase}`, "info"),
+    );
+    walletClient = priorClient;
+    account = priorAccount;
+    return;
+  }
+
   if (modular) {
     await deployModularFromWallet(owner, name, symbol, saltText, perChain, targetChain);
     return;
   }
+  await deployLegacy(owner, name, symbol, saltText, perChain, targetChain);
+}
 
+async function deployLegacy(
+  owner: Address,
+  name: string,
+  symbol: string,
+  saltText: string,
+  perChain: boolean,
+  targetChain: ReturnType<typeof getSupportedChain> & object,
+): Promise<void> {
+
+  if (!targetChain) throw new Error("Unsupported chain.");
   // Feature flag: default deployments are byte-identical per chain (no WETH primed).
   const weth = perChain ? wethForChain(targetChain.id) : zeroAddress;
   const config = encodeAbiParameters(

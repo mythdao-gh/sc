@@ -7,11 +7,25 @@ import type {
   PipelineResult,
   StageOutput,
 } from "../core/types.js";
-import type { RailgunContext } from "./context.js";
+import type { PopulatedRailgunTransaction } from "./types.js";
+
+/**
+ * Anything that can privately fund an ephemeral deployer and build a shield
+ * transaction for the sweep. RailgunContext satisfies this; tests substitute
+ * mocks.
+ */
+export interface FundingSource {
+  fund(
+    to: Address,
+    amount: bigint,
+    opts?: { onProgress?: (progress: number) => void },
+  ): AsyncGenerator<import("../core/types.js").ExecutionEvent, ExecutionResult>;
+  buildNativeShield(amount: bigint, fromWalletAddress: Address): Promise<PopulatedRailgunTransaction>;
+}
 
 export interface PrivateDeployDeps {
   /** Funding source: unshields native gas to the ephemeral deployer. */
-  funding: RailgunContext;
+  funding: FundingSource;
   publicClient: PublicClient;
   /** A freshly generated, never-before-used account. */
   ephemeralWalletClient: WalletClient;
