@@ -1,0 +1,23 @@
+{
+  "name": "@gkgo/contract-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "(CC0-1.0 OR Unlicense OR WTFPL)",
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "viem": "^2.37.4"
+  }
+}

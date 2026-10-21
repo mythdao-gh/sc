@@ -29,6 +29,7 @@ import {
   modularCoreAbi,
   tokenAbi,
 } from "./abi";
+import { createDirectContext } from "@gkgo/contract-api";
 import { formatEvmV1 } from "./interop";
 import {
   AUTHORITY_SALT,
@@ -38,7 +39,6 @@ import {
   DEFAULT_TOKEN_SALT,
   DEFAULT_TOKEN_SYMBOL,
   deploymentConfigFromSearch,
-  MODULAR_CORE_SALT,
   predictCreateXAddress,
   proxySaltFor,
   saltFromText,
@@ -493,14 +493,19 @@ async function writeCall(
   args: readonly unknown[],
 ): Promise<Hash> {
   const { client, sender } = assertWriteReady();
-  return client.writeContract({
-    address,
-    abi: abi as never,
-    functionName: functionName as never,
-    args: args as never,
-    account: sender,
-    chain: getSupportedChain(chainId),
-  });
+  // Contract interactions route through the contract-api direct context; the
+  // dashboard keeps its own receipt handling, so we stop at `submitted`.
+  const chain = getSupportedChain(chainId);
+  if (!chain) throw new Error(`Unsupported chain ${chainId}.`);
+  const context = createDirectContext({ walletClient: client, account: sender, chain });
+  // Cast the whole params object: viem's generic inference can't resolve
+  // per-field `never` casts, and the dashboard handles ABIs as opaque blobs.
+  const data = encodeFunctionData({ abi, functionName, args } as never);
+  for await (const event of context.execute([{ to: address, data }])) {
+    if (event.phase === "submitted") return event.txHash;
+    if (event.phase === "failed") throw event.error;
+  }
+  throw new Error("Execution finished without submitting a transaction.");
 }
 
 async function writeContract(

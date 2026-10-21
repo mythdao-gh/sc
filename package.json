@@ -3,8 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
+    "predev": "npm run build -w @gkgo/contract-api",
     "dev": "node scripts/build-bytecode.mjs && vite",
+    "prebuild": "npm run build -w @gkgo/contract-api",
     "build": "node scripts/build-bytecode.mjs && tsc --noEmit && vite build",
     "build:verify-assets": "bash scripts/build-verify-assets.sh",
     "preview": "vite preview",
