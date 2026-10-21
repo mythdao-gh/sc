@@ -47,6 +47,9 @@ export interface ExecutionResult {
 
 export interface ExecuteOpts {
   signal?: AbortSignal;
+  /** Fine-grained progress ticks (e.g. RAILGUN proof generation, 0..1). The
+      event stream itself only emits coarse proving start/end events. */
+  onProgress?: (progress: number) => void;
 }
 
 /**

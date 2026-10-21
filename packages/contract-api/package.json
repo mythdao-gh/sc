@@ -12,12 +12,28 @@
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./railgun": {
+      "types": "./dist/railgun/index.d.ts",
+      "default": "./dist/railgun/index.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
   "peerDependencies": {
-    "viem": "^2.37.4"
+    "viem": "^2.37.4",
+    "@railgun-community/wallet": "^11.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@railgun-community/wallet": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@railgun-community/shared-models": "^8.2.1"
+  },
+  "devDependencies": {
+    "@railgun-community/wallet": "^11.2.0"
   }
 }

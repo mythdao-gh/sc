@@ -1,0 +1,64 @@
+import type { Address, Hex, PublicClient } from "viem";
+import type {
+  RailgunERC20Amount,
+  RailgunERC20AmountRecipient,
+  RailgunERC20Recipient,
+} from "@railgun-community/shared-models";
+import type { ContractCall } from "../core/types.js";
+
+/** Everything the RAILGUN context needs to know to build one execution. */
+export interface RailgunExecutionInput {
+  /** Exact amounts to unshield into Relay Adapt (already fee-padded). */
+  unshieldAmounts: RailgunERC20Amount[];
+  /** Output tokens re-shielded to the user's RAILGUN address afterwards. */
+  shieldRecipients: RailgunERC20Recipient[];
+  /** The ordered cross-contract calls executed from Relay Adapt. */
+  calls: ContractCall[];
+  /** Broadcaster fee; undefined means self-signed submission. */
+  broadcasterFee?: RailgunERC20AmountRecipient;
+  sendWithPublicWallet: boolean;
+  minGasLimit?: bigint;
+}
+
+export interface PopulatedRailgunTransaction {
+  to: Address;
+  data: Hex;
+  value?: bigint;
+}
+
+/**
+ * The RAILGUN plumbing boundary: the context owns domain logic (validation,
+ * fee math, event stream); an implementation of this interface owns the
+ * wallet-SDK mechanics (gas details, txid versions, proof generation).
+ * `createRailgunSdk` in engine.ts binds the real @railgun-community/wallet.
+ */
+export interface RailgunSdk {
+  estimateCrossContractCalls(input: RailgunExecutionInput): Promise<bigint>;
+  proveCrossContractCalls(
+    input: RailgunExecutionInput,
+    onProgress: (progress: number) => void,
+  ): Promise<void>;
+  populateCrossContractCalls(
+    input: RailgunExecutionInput,
+  ): Promise<PopulatedRailgunTransaction>;
+}
+
+/** Submits a populated RAILGUN transaction through a Broadcaster. */
+export interface BroadcasterClient {
+  submit(tx: PopulatedRailgunTransaction): Promise<Hex>;
+}
+
+export interface RailgunContextDeps {
+  chainId: number;
+  /** The user's RAILGUN wallet address (0zk…); outputs re-shield to it. */
+  railgunAddress: string;
+  sdk: RailgunSdk;
+  publicClient: PublicClient;
+  /** Unshield fee in basis points (RAILGUN charges 25 = 0.25%). */
+  unshieldFeeBps: bigint;
+  /** Broadcaster submission; falls back to selfSubmit when absent. */
+  broadcaster?: { client: BroadcasterClient; fee: RailgunERC20AmountRecipient };
+  /** Self-signed submission; used only when no broadcaster is configured. */
+  selfSubmit?: (tx: PopulatedRailgunTransaction) => Promise<Hex>;
+  minGasLimit?: bigint;
+}
