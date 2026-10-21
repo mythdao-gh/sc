@@ -1,14 +1,15 @@
 # `@gkgo/contract-api` — Abstracted contract interactions, with RAILGUN privacy
 
 Status: **Phases A–E implemented** (commits 299ce26, b547287, 435eae8, c4fe90a,
-0461a98). One deliberate deferral: the real RAILGUN engine bootstrap in the
-dashboard (`resolveRailgunFunding` in src/privacy.ts currently throws a clear
-error unless the e2e hook provides a funding source) — wiring
-`startRailgunEngine` + wallet-from-signature + QuickSync needs live
-POI/broadcaster validation and is the follow-up tracked below. All context
-logic is validated against the real SDK's type surface and mock-driven unit
-tests; the private-deployment pipeline is e2e-tested on Anvil with a mock
-funding source that really funds the ephemeral deployer.
+0461a98) **plus the dashboard RAILGUN bootstrap** (src/railgun-session.ts):
+lazy engine start (level-js IndexedDB + localforage artifact store),
+signature-derived wallet credentials (one signature for encryption key +
+mnemonic, a second for the shield key), provider load, and QuickSync balance
+refresh — wired behind `resolveRailgunFunding`, with the e2e mock hook still
+taking precedence in tests. Remaining follow-up: **Broadcaster submission** —
+funding transactions are currently self-signed by the connected wallet (the
+quote notes surface that the submitter is visible on-chain); Broadcaster
+discovery goes through the POI node network and is not a simple SDK call.
 
 ## 1. Goal
 

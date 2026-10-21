@@ -131,20 +131,26 @@ declare global {
   }
 }
 
+export interface RailgunFundingDeps {
+  rpcUrl: string;
+  publicClient: PublicClient;
+  walletClient: WalletClient;
+  account: Address;
+  onStatus?: (message: string) => void;
+}
+
 /**
- * Resolve the RAILGUN funding source for a private deployment. The real engine
- * bootstrap (startRailgunEngine + wallet from signature + QuickSync) is wired
- * here; e2e injects a mock via window.__contractApiFunding.
+ * Resolve the RAILGUN funding source for a private deployment: the e2e mock
+ * hook wins when present, otherwise the real engine bootstrap in
+ * railgun-session.ts (lazy — the zk stack only loads on first use).
  */
-export async function resolveRailgunFunding(_chain: Chain): Promise<FundingSource> {
+export async function resolveRailgunFunding(
+  chain: Chain,
+  deps: RailgunFundingDeps,
+): Promise<FundingSource> {
   if (typeof window !== "undefined" && window.__contractApiFunding) {
     return window.__contractApiFunding();
   }
-  // TODO(phase D follow-up): lazy bootstrap of the real engine —
-  // startRailgunEngine (level-js db + artifact store), wallet from the
-  // connected signer's signature, QuickSync, then RailgunContext over
-  // createRailgunSdk. Deferred: needs live POI/broadcaster validation.
-  throw new Error(
-    "Private deployment needs a RAILGUN session, which this build has not bootstrapped yet (see plans/contract-api.md). Pick Public mode for now.",
-  );
+  const { bootstrapRailgunFunding } = await import("./railgun-session");
+  return bootstrapRailgunFunding({ chain, ...deps });
 }

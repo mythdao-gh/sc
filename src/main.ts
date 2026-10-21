@@ -1116,8 +1116,16 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
     if (!isPrivacySupported(chainId)) {
       throw new Error("Private deployment is not available on this network (RAILGUN covers Ethereum, Arbitrum and Base).");
     }
-    if (!provider) throw new Error("Connect a wallet before deploying.");
-    const funding = await resolveRailgunFunding(targetChain);
+    if (!provider || !readClient) throw new Error("Connect a wallet before deploying.");
+    const rpcUrl = getRpcUrl(targetChain.id);
+    if (!rpcUrl) throw new Error("Private deployment needs a configured RPC URL for this network.");
+    const funding = await resolveRailgunFunding(targetChain, {
+      rpcUrl,
+      publicClient: readClient,
+      walletClient,
+      account,
+      onStatus: (message) => setStatus(`RAILGUN: ${message}`, "info"),
+    });
     const ephemeral = createEphemeralWallet(targetChain, provider);
     const priorClient = walletClient;
     const priorAccount = account;

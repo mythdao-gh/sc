@@ -20,6 +20,8 @@
     "test:e2e:ui": "playwright test --ui"
   },
   "dependencies": {
+    "level-js": "^6.1.0",
+    "localforage": "^1.10.0",
     "viem": "^2.37.4"
   },
   "devDependencies": {
