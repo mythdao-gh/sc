@@ -11,7 +11,12 @@ import type {
   SupportReport,
 } from "../core/types.js";
 import { RAILGUN_CHAIN_IDS } from "./networks.js";
-import type { RailgunContextDeps, RailgunExecutionInput } from "./types.js";
+import type {
+  NativeUnshieldInput,
+  PopulatedRailgunTransaction,
+  RailgunContextDeps,
+  RailgunExecutionInput,
+} from "./types.js";
 
 const BPS = 10_000n;
 
@@ -108,6 +113,68 @@ export class RailgunContext implements InteractionContext {
     };
   }
 
+  /**
+   * Funding primitive: unshield native base token from the private balance to
+   * `to` (e.g. an ephemeral deployer EOA). Proofed and submitted like any
+   * other private transaction.
+   */
+  async *fund(
+    to: Address,
+    amount: bigint,
+    opts?: ExecuteOpts,
+  ): AsyncGenerator<ExecutionEvent, ExecutionResult> {
+    yield { phase: "prepared" };
+    try {
+      const { broadcaster, sendWithPublicWallet } = this.depsWithDefaults();
+      const input: NativeUnshieldInput = {
+        to,
+        amount,
+        broadcasterFee: sendWithPublicWallet ? undefined : broadcaster?.fee,
+        sendWithPublicWallet,
+      };
+      yield { phase: "proving", progress: 0 };
+      await this.deps.sdk.proveNativeUnshield(input, (progress) => {
+        opts?.onProgress?.(progress);
+      });
+      yield { phase: "proving", progress: 1 };
+      const populated = await this.deps.sdk.populateNativeUnshield(input);
+      const txHash = await this.submit(populated, input.sendWithPublicWallet);
+      yield { phase: "submitted", txHash };
+      const receipt = await this.deps.publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status === "reverted") {
+        throw new Error(`Transaction ${txHash} was reverted.`);
+      }
+      yield { phase: "confirmed", txHash };
+      return { txHashes: [txHash], receipts: [receipt as TransactionReceipt] };
+    } catch (error) {
+      const err = toError(error);
+      yield { phase: "failed", error: err };
+      throw err;
+    }
+  }
+
+  /**
+   * Build a base-token shield transaction (public; no proof needed) — used to
+   * sweep leftover gas from an ephemeral deployer back into the private
+   * balance. The returned transaction must be sent by `fromWalletAddress`.
+   */
+  buildNativeShield(amount: bigint, fromWalletAddress: Address): Promise<PopulatedRailgunTransaction> {
+    return this.deps.sdk.populateNativeShield(amount, fromWalletAddress);
+  }
+
+  private async submit(
+    populated: PopulatedRailgunTransaction,
+    sendWithPublicWallet: boolean,
+  ): Promise<Hex> {
+    if (!sendWithPublicWallet && this.deps.broadcaster) {
+      return this.deps.broadcaster.client.submit(populated);
+    }
+    if (this.deps.selfSubmit) {
+      return this.deps.selfSubmit(populated);
+    }
+    throw new Error("No submission path: configure a broadcaster or selfSubmit.");
+  }
+
   private depsWithDefaults() {
     return {
       ...this.deps,
@@ -167,15 +234,10 @@ export class RailgunContext implements InteractionContext {
       });
       yield { phase: "proving", progress: 1 };
       const populated = await this.deps.sdk.populateCrossContractCalls(input);
-      let txHash: Hex;
       if (!input.sendWithPublicWallet && this.deps.broadcaster) {
         yield { phase: "broadcasting" };
-        txHash = await this.deps.broadcaster.client.submit(populated);
-      } else if (this.deps.selfSubmit) {
-        txHash = await this.deps.selfSubmit(populated);
-      } else {
-        throw new Error("No submission path: configure a broadcaster or selfSubmit.");
       }
+      const txHash = await this.submit(populated, input.sendWithPublicWallet);
       yield { phase: "submitted", txHash };
       const receipt = await this.deps.publicClient.waitForTransactionReceipt({ hash: txHash });
       if (receipt.status === "reverted") {

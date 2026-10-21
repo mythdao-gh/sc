@@ -10,13 +10,13 @@ import {
   gasEstimateForUnprovenCrossContractCalls,
   generateCrossContractCallsProof,
   populateProvedCrossContractCalls,
+  gasEstimateForUnprovenUnshieldBaseToken,
+  generateUnshieldBaseTokenProof,
+  populateProvedUnshieldBaseToken,
+  populateShield,
 } from "@railgun-community/wallet";
 import { networkNameForChain } from "./networks.js";
-import type {
-  PopulatedRailgunTransaction,
-  RailgunExecutionInput,
-  RailgunSdk,
-} from "./types.js";
+import type { PopulatedRailgunTransaction, RailgunSdk } from "./types.js";
 
 /**
  * Binds the real @railgun-community/wallet SDK behind the RailgunSdk
@@ -28,6 +28,11 @@ export interface RailgunSdkDeps {
   railgunWalletId: string;
   encryptionKey: string;
   publicClient: PublicClient;
+  /** Public wallet used for base-token unshield proofs. */
+  publicWalletAddress: string;
+  /** Shield private key + RAILGUN address, for base-token shield sweeps. */
+  shieldPrivateKey: string;
+  railgunAddress: string;
 }
 
 async function gasDetailsFor(
@@ -47,6 +52,9 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
   const networkName = networkNameForChain(deps.chainId);
   if (!networkName) throw new Error(`RAILGUN is not available on chain ${deps.chainId}.`);
   const txidVersion = TXIDVersion.V2_PoseidonMerkle;
+  // Base-token unshields/shields are denominated in the wrapped base token.
+  const wrappedBaseToken = NETWORK_CONFIG[networkName].baseToken.wrappedAddress;
+  const wrappedBaseAmount = (amount: bigint) => ({ tokenAddress: wrappedBaseToken, amount });
 
   return {
     async estimateCrossContractCalls(input) {
@@ -117,6 +125,76 @@ export function createRailgunSdk(deps: RailgunSdkDeps): RailgunSdk {
         value: tx.value,
       };
       return populated;
+    },
+
+    async estimateNativeUnshield(input) {
+      const originalGasDetails = await gasDetailsFor(deps.publicClient, 0n);
+      const { gasEstimate } = await gasEstimateForUnprovenUnshieldBaseToken(
+        txidVersion,
+        networkName,
+        deps.publicWalletAddress,
+        deps.railgunWalletId,
+        deps.encryptionKey,
+        wrappedBaseAmount(input.amount),
+        originalGasDetails,
+        undefined,
+        input.sendWithPublicWallet,
+      );
+      return gasEstimate;
+    },
+
+    async proveNativeUnshield(input, onProgress) {
+      const gasEstimate = await this.estimateNativeUnshield(input);
+      const gasDetails = await gasDetailsFor(deps.publicClient, gasEstimate);
+      await generateUnshieldBaseTokenProof(
+        txidVersion,
+        networkName,
+        deps.publicWalletAddress,
+        deps.railgunWalletId,
+        deps.encryptionKey,
+        wrappedBaseAmount(input.amount),
+        input.broadcasterFee,
+        input.sendWithPublicWallet,
+        calculateGasPrice(gasDetails),
+        onProgress,
+      );
+    },
+
+    async populateNativeUnshield(input) {
+      const gasEstimate = await this.estimateNativeUnshield(input);
+      const gasDetails = await gasDetailsFor(deps.publicClient, gasEstimate);
+      const response = await populateProvedUnshieldBaseToken(
+        txidVersion,
+        networkName,
+        input.to,
+        deps.railgunWalletId,
+        wrappedBaseAmount(input.amount),
+        input.broadcasterFee,
+        input.sendWithPublicWallet,
+        calculateGasPrice(gasDetails),
+        gasDetails,
+      );
+      const tx = response.transaction as { to?: string; data?: string; value?: bigint };
+      if (!tx.to || !tx.data) {
+        throw new Error("RAILGUN returned an incomplete populated transaction.");
+      }
+      return { to: tx.to as Address, data: tx.data as Hex, value: tx.value };
+    },
+
+    async populateNativeShield(amount, fromWalletAddress) {
+      const response = await populateShield(
+        txidVersion,
+        networkName,
+        deps.shieldPrivateKey,
+        [{ ...wrappedBaseAmount(amount), recipientAddress: deps.railgunAddress }],
+        [],
+      );
+      const tx = response.transaction as { to?: string; data?: string; value?: bigint };
+      if (!tx.to || !tx.data) {
+        throw new Error(`RAILGUN returned an incomplete shield transaction for ${fromWalletAddress}.`);
+      }
+      // Base-token shields carry the native value on the transaction itself.
+      return { to: tx.to as Address, data: tx.data as Hex, value: tx.value ?? amount };
     },
   };
 }

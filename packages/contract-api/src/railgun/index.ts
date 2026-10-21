@@ -1,5 +1,7 @@
 export { RailgunContext, createRailgunContext, railgunContextFactory } from "./context.js";
 export { createRailgunSdk, unshieldFeeBpsForChain } from "./engine.js";
+export { runPrivateDeploy } from "./private-deploy.js";
+export type { PrivateDeployDeps } from "./private-deploy.js";
 export {
   RAILGUN_CHAIN_IDS,
   networkNameForChain,
@@ -7,6 +9,7 @@ export {
 } from "./networks.js";
 export type {
   BroadcasterClient,
+  NativeUnshieldInput,
   PopulatedRailgunTransaction,
   RailgunContextDeps,
   RailgunExecutionInput,

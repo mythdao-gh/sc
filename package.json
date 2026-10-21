@@ -13,7 +13,8 @@
     "build": "node scripts/build-bytecode.mjs && tsc --noEmit && vite build",
     "build:verify-assets": "bash scripts/build-verify-assets.sh",
     "preview": "vite preview",
-    "test:unit": "node --test tests/unit/",
+    "pretest:unit": "npm run build -w @gkgo/contract-api",
+    "test:unit": "node --test tests/unit/ packages/contract-api/tests/",
     "test:e2e": "npm run test:e2e:typecheck && playwright test",
     "test:e2e:typecheck": "tsc -p tsconfig.e2e.json --noEmit",
     "test:e2e:ui": "playwright test --ui"

@@ -26,6 +26,14 @@ export interface PopulatedRailgunTransaction {
   value?: bigint;
 }
 
+/** A base-token unshield: native token out of the shielded balance to `to`. */
+export interface NativeUnshieldInput {
+  to: Address;
+  amount: bigint;
+  broadcasterFee?: RailgunERC20AmountRecipient;
+  sendWithPublicWallet: boolean;
+}
+
 /**
  * The RAILGUN plumbing boundary: the context owns domain logic (validation,
  * fee math, event stream); an implementation of this interface owns the
@@ -41,6 +49,15 @@ export interface RailgunSdk {
   populateCrossContractCalls(
     input: RailgunExecutionInput,
   ): Promise<PopulatedRailgunTransaction>;
+  /** Base-token unshield (funding an ephemeral deployer, paying out, …). */
+  estimateNativeUnshield(input: NativeUnshieldInput): Promise<bigint>;
+  proveNativeUnshield(input: NativeUnshieldInput, onProgress: (progress: number) => void): Promise<void>;
+  populateNativeUnshield(input: NativeUnshieldInput): Promise<PopulatedRailgunTransaction>;
+  /**
+   * Build a base-token shield transaction (no proof — shields are public and
+   * are sent by the funder, e.g. an ephemeral deployer sweeping leftover gas).
+   */
+  populateNativeShield(amount: bigint, fromWalletAddress: Address): Promise<PopulatedRailgunTransaction>;
 }
 
 /** Submits a populated RAILGUN transaction through a Broadcaster. */
