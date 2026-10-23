@@ -4,11 +4,7 @@ pragma solidity ^0.8.26;
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol";
-import {SignatureChecker} from "openzeppelin-contracts/contracts/utils/cryptography/SignatureChecker.sol";
 import {MessageHashUtils} from "openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol";
-import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
-import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
-import {ITokenBeacon} from "../ITokenBeacon.sol";
 
 /// @notice A vanilla-CREATE2 primed forwarder. The proxy is deployed with constant
 ///         initcode (only its deployer is baked in), so its address is stable across
@@ -24,7 +20,7 @@ import {ITokenBeacon} from "../ITokenBeacon.sol";
 ///         resolve the true caller, and moving funds across the boundary: ETH travels
 ///         with the forwarded call value, and ERC-20 deposits are pulled through the
 ///         proxy (pullFrom) so user allowances target the user-facing address.
-contract PrimedForwarder is Initializable, OwnableUpgradeable{
+contract PrimedForwarder {
     using SafeERC20 for IERC20;
 
     error NotDeployer();
@@ -46,31 +42,16 @@ contract PrimedForwarder is Initializable, OwnableUpgradeable{
     /// @dev True while prime() is running (the implementation's constructor executes).
     bool private _priming;
 
-    /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor() {
-        _disableInitializers();
-    }
-
-    function initialize(address deployer_, address owner)  external initializer{
-        __Ownable_init(owner);
+    constructor(address deployer_) {
         deployer = deployer_;
-    }
-
-    function upgrade(address newStoreImplementation, bytes calldata data) external onlyOwner{
-        ERC1967Utils.upgradeToAndCall(newStoreImplementation, data);
-    }
-
-    function deprime(address deployer_) onlyOwner{
-        deployer = deployer_;
-        primed = false;
     }
 
     /// @notice One-time priming: stores the configuration and CREATEs the implementation
     ///         with initcode = creationCode ++ abi.encode(proxy, config). Callable only
     ///         by the immutable deployer, exactly once.
-    function prime(ITokenBeacon creator, bytes calldata config_) external returns (address impl) {
+    function prime(bytes memory creationCode, bytes memory config_) external returns (address impl) {
         if (msg.sender != deployer) revert NotDeployer();
-        return _prime(creator, config_);
+        return _prime(creationCode, config_);
     }
 
     /// @notice Signature-gated priming for private deployments: the deployer authorizes
@@ -79,20 +60,28 @@ contract PrimedForwarder is Initializable, OwnableUpgradeable{
     ///         — the deployer key never funds or submits a transaction. The payload binds
     ///         the proxy address (no cross-proxy replay) but not the chain (the proxy
     ///         address is chain-stable, so one signature authorizes every chain).
-    function prime(ITokenBeacon creator, bytes calldata config_, bytes calldata signature)
+    function prime(bytes memory creationCode, bytes memory config_, bytes memory signature)
         external
         returns (address impl)
     {
-        bytes32 payloadHash = keccak256(abi.encode(address(this), keccak256(creator), keccak256(config_)));
-        if(!SignatureChecker.isValidSignatureNow(deployer, MessageHashUtils.toEthSignedMessageHash(payloadHash), signature))revert InvalidSignature();
-        return _prime(creator, config_);
+        bytes32 payloadHash = keccak256(abi.encode(address(this), keccak256(creationCode), keccak256(config_)));
+        address recovered = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(payloadHash), signature);
+        if (recovered != deployer) revert InvalidSignature();
+        return _prime(creationCode, config_);
     }
 
-    function _prime(ITokenBeacon creator, bytes calldata config_) private returns (address impl) {
+    function _prime(bytes memory creationCode, bytes memory config_) private returns (address impl) {
         if (primed) revert AlreadyPrimed();
         primed = true;
         config = config_;
-        implementation = creator.construct(address(this),config_,0);
+        bytes memory initCode = abi.encodePacked(creationCode, abi.encode(address(this), config_));
+        _priming = true;
+        assembly {
+            impl := create(0, add(initCode, 0x20), mload(initCode))
+        }
+        _priming = false;
+        if (impl == address(0)) revert CreationFailed();
+        implementation = impl;
         emit Primed(impl, config_);
     }
 

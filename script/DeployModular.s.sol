@@ -166,6 +166,18 @@ contract DeployModularScript is Script {
 
     function run() public {
         address deployer = vm.envAddress("DEPLOYER");
+        // OWNER (empty/unset = deployer) receives every ownership role: the authority owner,
+        // the core holder, and the adapter/bridge owner. Recommended: a Safe or another
+        // multisig the deploy key only participates in — ownership must outlive the deploy
+        // key. The adapter/bridge CREATE2 initcodes bake the owner in, so OWNER ≠ deployer
+        // shifts those addresses; remote-chain registrations use the same owner. Note:
+        // finalize/renounce are owner-only calls, so with an external OWNER they must be
+        // executed from the owner (e.g. as Safe transactions) after deployment — the script
+        // skips them with a notice in that case.
+        string memory ownerText = vm.envOr("OWNER", string(""));
+        address owner = bytes(ownerText).length == 0 ? deployer : vm.parseAddress(ownerText);
+        require(owner != address(0), "OWNER must not be the zero address");
+        bool ownerIsBroadcaster = owner == deployer;
         string memory profile = vm.envOr("PROFILE", string("full"));
         bool minimal = keccak256(bytes(profile)) == keccak256("minimal");
         bool infraOnly = keccak256(bytes(profile)) == keccak256("infra");
@@ -197,9 +209,9 @@ contract DeployModularScript is Script {
             address infraAuthority = deployCreate2Once(AUTHORITY_SALT, authorityInitCode());
             address infraNull = deployCreate2Once(NULL_AUTHORITY_SALT, nullAuthorityInitCode());
             AxelarGatewayAdapter sharedAdapter =
-                AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+                AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, owner)));
             ERC7786BridgeModule sharedBridge =
-                ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(deployer)));
+                ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(owner)));
             for (uint256 i = 0; i < all.length; ++i) {
                 ChainConfig memory remote = all[i];
                 if (remote.chainId == block.chainid) continue;
@@ -216,7 +228,7 @@ contract DeployModularScript is Script {
                 ) {}
                 catch {
                     sharedAdapter.registerRemoteGateway(
-                        InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
+                        InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, owner))
                     );
                 }
                 bytes memory chainOnly = InteroperableAddress.formatEvmV1(remote.chainId);
@@ -251,7 +263,7 @@ contract DeployModularScript is Script {
         if (!coreProxy.primed()) {
             coreProxy.prime(
                 type(ModularTokenCore).creationCode,
-                abi.encode(authority, abi.encode(deployer), deployer, name, symbol, wethConfig)
+                abi.encode(authority, abi.encode(owner), owner, name, symbol, wethConfig)
             );
         }
         ModularTokenCore core = ModularTokenCore(payable(address(coreProxy)));
@@ -280,10 +292,10 @@ contract DeployModularScript is Script {
         if (!minimal) {
             bridge = bridgeOverride != address(0)
                 ? ERC7786BridgeModule(bridgeOverride)
-                : ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(deployer)));
+                : ERC7786BridgeModule(deployCreate2Once(BRIDGE_SALT, bridgeInitCode(owner)));
             adapter = adapterOverride != address(0)
                 ? AxelarGatewayAdapter(adapterOverride)
-                : AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+                : AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, owner)));
 
             if (core.moduleCapabilities(address(bridge)) == 0) {
                 core.registerModule(address(bridge), ModuleCapabilities.MINT_BURN);
@@ -339,8 +351,16 @@ contract DeployModularScript is Script {
             }
         }
 
-        if (finalize && !core.moduleSetFinalized()) core.finalizeModuleSet();
-        if (renounce && address(core.authority()) != nullAuthority) {
+        // finalize/renounce are owner-only: with an external OWNER (e.g. a Safe) they must
+        // run as owner transactions, not from the broadcaster.
+        if (finalize && !ownerIsBroadcaster) {
+            console.log("FINALIZE skipped: OWNER is an external account; run finalizeModuleSet from the owner");
+        }
+        if (finalize && ownerIsBroadcaster && !core.moduleSetFinalized()) core.finalizeModuleSet();
+        if (renounce && !ownerIsBroadcaster) {
+            console.log("RENOUNCE skipped: OWNER is an external account; run setAuthority(nullAuthority) from the owner");
+        }
+        if (renounce && ownerIsBroadcaster && address(core.authority()) != nullAuthority) {
             core.setAuthority(IAuthorityModule(nullAuthority), "");
         }
 

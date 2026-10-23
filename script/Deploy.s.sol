@@ -128,6 +128,14 @@ contract DeployScript is Script {
 
     function run() public {
         address deployer = vm.envAddress("DEPLOYER");
+        // OWNER (empty/unset = deployer) receives every ownership role: the token owner and
+        // the adapter owner. Recommended: a Safe or another multisig the deploy key only
+        // participates in — ownership must outlive the deploy key. The adapter CREATE2
+        // initcode bakes the owner in, so OWNER ≠ deployer shifts that address; the
+        // remote-chain registrations below use the same owner, keeping them consistent.
+        string memory ownerText = vm.envOr("OWNER", string(""));
+        address owner = bytes(ownerText).length == 0 ? deployer : vm.parseAddress(ownerText);
+        require(owner != address(0), "OWNER must not be the zero address");
         ChainConfig memory local = currentChain();
         ChainConfig[] memory all = chains();
         string memory name = vm.envOr("TOKEN_NAME", string("Token"));
@@ -152,11 +160,11 @@ contract DeployScript is Script {
                 ))
         );
         if (!proxy.primed()) {
-            proxy.prime(type(Token).creationCode, abi.encode(deployer, name, symbol, local.weth));
+            proxy.prime(type(Token).creationCode, abi.encode(owner, name, symbol, local.weth));
         }
         Token token = Token(payable(address(proxy)));
         AxelarGatewayAdapter adapter =
-            AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, deployer)));
+            AxelarGatewayAdapter(deployCreate2Once(ADAPTER_SALT, adapterInitCode(local.axelarGateway, owner)));
 
         for (uint256 i = 0; i < all.length; ++i) {
             ChainConfig memory remote = all[i];
@@ -171,7 +179,7 @@ contract DeployScript is Script {
             try adapter.getRemoteGateway(InteroperableAddress.formatEvmV1(remote.chainId)) returns (bytes memory) {}
             catch {
                 adapter.registerRemoteGateway(
-                    InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, deployer))
+                    InteroperableAddress.formatEvmV1(remote.chainId, adapterAddressFor(remote, owner))
                 );
             }
 

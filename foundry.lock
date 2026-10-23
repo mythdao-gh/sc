@@ -22,5 +22,11 @@
       "name": "v5.7.0",
       "rev": "14f52c54d3a1eefbda3d4071efba24d3c1e07e8a"
     }
+  },
+  "lib/safe-smart-account": {
+    "tag": {
+      "name": "v1.4.1",
+      "rev": "bf943f80fec5ac647159d26161446ac5d716a294"
+    }
   }
 }
