@@ -54,6 +54,10 @@ contract PrimedForwarder is Initializable, OwnableUpgradeable{
         deployer = deployer_;
     }
 
+    function upgrade(address newStoreImplementation, bytes calldata data) external onlyOwner{
+        ERC1967Utils.upgradeToAndCall(newStoreImplementation, data);
+    }
+
     function deprime(address deployer_) onlyOwner{
         deployer = deployer_;
         primed = false;
