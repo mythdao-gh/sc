@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.26;
 
-import {ERC20} from "openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
+import {ERC20Upgradeable} from "openzeppelin-contracts-upgradeable/contracts/token/ERC20/ERC20Upgradeable.sol";
+import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol";
@@ -9,7 +10,7 @@ import {IAuthorityModule, IAuthorityClaimable} from "../interfaces/IAuthorityMod
 import {IBridgeCore} from "../interfaces/IBridgeCore.sol";
 import {IModule, ModuleCapabilities} from "../interfaces/IModule.sol";
 import {Context} from "openzeppelin-contracts/contracts/utils/Context.sol";
-import {ERC2771Context} from "openzeppelin-contracts/contracts/metatx/ERC2771Context.sol";
+import {ERC2771ContextUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/metatx/ERC2771ContextUpgradeable.sol";
 import {IPositionModule} from "../interfaces/IPositionModule.sol";
 import {PrimedForwarder} from "../utils/PrimedForwarder.sol";
 import {IWETH} from "../interfaces/IWETH.sol";
@@ -17,7 +18,7 @@ import {IWETH} from "../interfaces/IWETH.sol";
 /// @notice Minimal modular token core. Administrative authorization is delegated to a
 ///         pluggable authority module (EOA/multisig, governance, or a null module for
 ///         permissionless mode); operational powers live in capability-scoped modules.
-contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore {
+contract ModularTokenCore is ERC20Upgradeable, ReentrancyGuard, ERC2771ContextUpgradeable, IBridgeCore, Initializable {
     using SafeERC20 for IERC20;
 
     event ModuleRegistered(address indexed module, uint256 capabilities);
@@ -57,6 +58,8 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     uint256 public constant MAX_MARGIN = 64;
     uint256 public constant MODULE_MINT_CAP = 1_000_000_000_000_000_000;
 
+    address _forwarder;
+
     IAuthorityModule public authority;
     bool public moduleSetFinalized;
     /// @notice Wrapped-native asset used for transparent ETH deposits/withdrawals.
@@ -74,6 +77,11 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     PositionRegistration[] public positionModules;
     uint256 public moduleMintOutstanding;
 
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() ERC2771ContextUpgradeable(address(0)){
+        _disableInitializers();
+    }
+
     /// @param forwarder The PrimedForwarder proxy fronting this core (address(0) for
     ///        direct deployments). When set, calls arriving through the proxy carry the
     ///        original sender as a calldata suffix (ERC-2771).
@@ -82,10 +90,11 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
     ///        payload forwarded to the authority's claim hook, so a deployment can start
     ///        on a more advanced authority (OwnedAuthority expects abi.encode(owner);
     ///        NullAuthority ignores it).
-    constructor(address forwarder, bytes memory config_)
-        ERC20(_nameOf(config_), _symbolOf(config_))
-        ERC2771Context(forwarder)
+    function initialize(address forwarder, bytes memory config_)
+        external initializer
     {
+        __ERC20_init(_nameOf(config_), _symbolOf(config_));
+        _forwarder = forwarder;
         (IAuthorityModule authority_, bytes memory authorityData, address initialHolder,,, address weth_) =
             abi.decode(config_, (IAuthorityModule, bytes, address, string, string, address));
         if (address(authority_).code.length == 0) revert InvalidAuthority();
@@ -98,6 +107,9 @@ contract ModularTokenCore is ERC20, ReentrancyGuard, ERC2771Context, IBridgeCore
         // checks in _checkAuthority. Authorities without a claim hook ignore the call.
         _claimAuthority(authority_, authorityData);
         _mint(initialHolder, 1_000_000_000_000_000_000);
+    }
+    function trustedForwarder() public view override returns (address) {
+        return _forwarder;
     }
 
     function _nameOf(bytes memory config_) internal pure returns (string memory name_) {

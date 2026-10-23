@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: CC0-1.0 OR Unlicense OR WTFPL
 pragma solidity ^0.8.13;
 
-import {ERC20} from "openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
-import {ERC20Crosschain} from "openzeppelin-contracts/contracts/token/ERC20/extensions/ERC20Crosschain.sol";
+import {ERC20Upgradeable} from "openzeppelin-contracts-upgradeable/contracts/token/ERC20/ERC20Upgradeable.sol";
+import {ERC20CrosschainUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/token/ERC20/extensions/ERC20CrosschainUpgradeable.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
-import {CrosschainLinked} from "openzeppelin-contracts/contracts/crosschain/CrosschainLinked.sol";
+import {CrosschainLinkedUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/crosschain/CrosschainLinkedUpgradeable.sol";
 import {InteroperableAddress} from "openzeppelin-contracts/contracts/utils/draft-InteroperableAddress.sol";
 import {Ownable} from "openzeppelin-contracts/contracts/access/Ownable.sol";
 import {Context} from "openzeppelin-contracts/contracts/utils/Context.sol";
-import {ERC2771Context} from "openzeppelin-contracts/contracts/metatx/ERC2771Context.sol";
+import {ERC2771ContextUpgradeable} from "openzeppelin-contracts/contracts/metatx/ERC2771ContextUpgradeable.sol";
+import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
+import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
 import {IWETH} from "./interfaces/IWETH.sol";
 import {PrimedForwarder} from "./utils/PrimedForwarder.sol";
 
-contract Token is ERC20Crosschain, Ownable, ERC2771Context {
+contract Token is ERC20Crosschain, OwnableUpgradeable, ERC2771ContextUpgradeable {
     error WethNotConfigured();
     error EthSendFailed();
     error WethAlreadySet();
@@ -20,23 +22,35 @@ contract Token is ERC20Crosschain, Ownable, ERC2771Context {
     event WethSet(address indexed weth);
     error UnexpectedCall();
 
+    address _forwarder;
+
     mapping(address => uint256) public margin;
 
     /// @notice Wrapped-native asset used for transparent ETH deposits/withdrawals.
     address public weth;
 
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() ERC2771ContextUpgradeable(address(0)){
+        _disableInitializers();
+    }
+
+
     /// @param forwarder The PrimedForwarder proxy fronting this token (address(0) for
     ///        direct deployments). When set, calls arriving through the proxy carry the
     ///        original sender as a calldata suffix (ERC-2771).
     /// @param config_ abi.encode(owner, name, symbol, weth) — primed through the proxy.
-    constructor(address forwarder, bytes memory config_)
-        ERC20(_nameOf(config_), _symbolOf(config_))
-        CrosschainLinked(new Link[](0))
-        Ownable(_ownerOf(config_))
-        ERC2771Context(forwarder)
+    function initialize(address forwarder, bytes memory config_) external initializer
     {
+        __ERC20_init(_nameOf(config_), _symbolOf(config_));
+        __CrosschainLinked_init(new Link[](0));
+        __Ownable_init(_ownerOf(config_));
+        _forwarder = forwarder;
         weth = _wethOf(config_);
         _mint(_ownerOf(config_), 1_000_000_000_000_000_000);
+    }
+
+    function trustedForwarder() public view override returns (address) {
+        return _forwarder;
     }
 
     function _ownerOf(bytes memory config_) internal pure returns (address owner_) {

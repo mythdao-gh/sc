@@ -5,6 +5,8 @@ import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol";
+import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
+import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
 
 /// @notice A vanilla-CREATE2 primed forwarder. The proxy is deployed with constant
 ///         initcode (only its deployer is baked in), so its address is stable across
@@ -20,7 +22,7 @@ import {MessageHashUtils} from "openzeppelin-contracts/contracts/utils/cryptogra
 ///         resolve the true caller, and moving funds across the boundary: ETH travels
 ///         with the forwarded call value, and ERC-20 deposits are pulled through the
 ///         proxy (pullFrom) so user allowances target the user-facing address.
-contract PrimedForwarder {
+contract PrimedForwarder is Initializable, OwnableUpgradeable{
     using SafeERC20 for IERC20;
 
     error NotDeployer();
@@ -42,8 +44,19 @@ contract PrimedForwarder {
     /// @dev True while prime() is running (the implementation's constructor executes).
     bool private _priming;
 
-    constructor(address deployer_) {
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        _disableInitializers();
+    }
+
+    function initialize(address deployer_, address owner)  external initializer{
+        __Ownable_init(owner);
         deployer = deployer_;
+    }
+
+    function deprime(address deployer_) onlyOwner{
+        deployer = deployer_;
+        primed = false;
     }
 
     /// @notice One-time priming: stores the configuration and CREATEs the implementation
