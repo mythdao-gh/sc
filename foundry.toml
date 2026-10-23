@@ -6,6 +6,7 @@ optimizer = true
 optimizer_runs = 1000000
 via_ir = true
 bytecode_hash = "none"
+fs_permissions = [{ access = "read-write", path = "./test" }]
 remappings = [
   "forge-std/=lib/forge-std/src/",
   "openzeppelin-contracts/=lib/openzeppelin-contracts/",
@@ -20,6 +21,21 @@ runs = 512
 [invariant]
 runs = 256
 depth = 250
+
+# Safe-ownership tests compile the safe-smart-account lib, whose execTransaction
+# trips a solc via-IR stack-compression bug under the aggressive default settings
+# above. The `safe` profile builds them with plain settings without touching the
+# default build's bytecode. Run: forge test --profile safe --match-contract SafeOwnership
+[profile.safe]
+src = "src"
+out = "out-safe"
+libs = ["lib"]
+optimizer = true
+optimizer_runs = 200
+via_ir = false
+bytecode_hash = "none"
+test = "safe-tests"
+fs_permissions = [{ access = "read-write", path = "./safe-tests" }]
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
 
