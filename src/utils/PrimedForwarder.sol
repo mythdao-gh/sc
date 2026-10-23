@@ -7,6 +7,7 @@ import {ECDSA} from "openzeppelin-contracts/contracts/utils/cryptography/ECDSA.s
 import {MessageHashUtils} from "openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol";
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
+import {ITokenBeacon} from "../ITokenBeacon.sol";
 
 /// @notice A vanilla-CREATE2 primed forwarder. The proxy is deployed with constant
 ///         initcode (only its deployer is baked in), so its address is stable across
@@ -66,9 +67,9 @@ contract PrimedForwarder is Initializable, OwnableUpgradeable{
     /// @notice One-time priming: stores the configuration and CREATEs the implementation
     ///         with initcode = creationCode ++ abi.encode(proxy, config). Callable only
     ///         by the immutable deployer, exactly once.
-    function prime(bytes memory creationCode, bytes memory config_) external returns (address impl) {
+    function prime(ITokenBeacon creator, bytes calldata config_) external returns (address impl) {
         if (msg.sender != deployer) revert NotDeployer();
-        return _prime(creationCode, config_);
+        return _prime(creator, config_);
     }
 
     /// @notice Signature-gated priming for private deployments: the deployer authorizes
@@ -77,28 +78,21 @@ contract PrimedForwarder is Initializable, OwnableUpgradeable{
     ///         — the deployer key never funds or submits a transaction. The payload binds
     ///         the proxy address (no cross-proxy replay) but not the chain (the proxy
     ///         address is chain-stable, so one signature authorizes every chain).
-    function prime(bytes memory creationCode, bytes memory config_, bytes memory signature)
+    function prime(ITokenBeacon creator, bytes calldata config_, bytes memory signature)
         external
         returns (address impl)
     {
-        bytes32 payloadHash = keccak256(abi.encode(address(this), keccak256(creationCode), keccak256(config_)));
+        bytes32 payloadHash = keccak256(abi.encode(address(this), keccak256(creator), keccak256(config_)));
         address recovered = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(payloadHash), signature);
         if (recovered != deployer) revert InvalidSignature();
-        return _prime(creationCode, config_);
+        return _prime(creator, config_);
     }
 
-    function _prime(bytes memory creationCode, bytes memory config_) private returns (address impl) {
+    function _prime(ITokenBeacon creator, bytes calldata config_) private returns (address impl) {
         if (primed) revert AlreadyPrimed();
         primed = true;
         config = config_;
-        bytes memory initCode = abi.encodePacked(creationCode, abi.encode(address(this), config_));
-        _priming = true;
-        assembly {
-            impl := create(0, add(initCode, 0x20), mload(initCode))
-        }
-        _priming = false;
-        if (impl == address(0)) revert CreationFailed();
-        implementation = impl;
+        implementation = creator.construct(address(this),config_,0);
         emit Primed(impl, config_);
     }
 

@@ -3,7 +3,8 @@ pragma solidity ^0.8.13;
 import {UpgradeableBeacon} from "@openzeppelin/contracts/proxy/beacon/UpgradeableBeacon.sol";
 import {ModularTokenCore} from "./ModularTokenCore.sol";
 import {TokenProxy} from "../TokenProxy.sol";
-contract ModularTokenCoreBeacon is UpgradeableBeacon{
+import {ITokenBeacon} from "../ITokenBeacon.sol";
+contract ModularTokenCoreBeacon is UpgradeableBeacon, ITokenBeacon{
     mapping(bytes32 => TokenProxy) proxies;
     constructor(address initialOwner) UpgradeableBeacon(address(new ModularTokenCore()), initialOwner){
     }
