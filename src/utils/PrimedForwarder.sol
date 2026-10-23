@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol";
+import {SignatureChecker} from "openzeppelin-contracts/contracts/utils/cryptography/SignatureChecker.sol";
 import {MessageHashUtils} from "openzeppelin-contracts/contracts/utils/cryptography/MessageHashUtils.sol";
 import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
@@ -78,13 +79,12 @@ contract PrimedForwarder is Initializable, OwnableUpgradeable{
     ///         — the deployer key never funds or submits a transaction. The payload binds
     ///         the proxy address (no cross-proxy replay) but not the chain (the proxy
     ///         address is chain-stable, so one signature authorizes every chain).
-    function prime(ITokenBeacon creator, bytes calldata config_, bytes memory signature)
+    function prime(ITokenBeacon creator, bytes calldata config_, bytes calldata signature)
         external
         returns (address impl)
     {
         bytes32 payloadHash = keccak256(abi.encode(address(this), keccak256(creator), keccak256(config_)));
-        address recovered = ECDSA.recover(MessageHashUtils.toEthSignedMessageHash(payloadHash), signature);
-        if (recovered != deployer) revert InvalidSignature();
+        if(!SignatureChecker.isValidSignatureNow(deployer, MessageHashUtils.toEthSignedMessageHash(payloadHash), signature))revert InvalidSignature();
         return _prime(creator, config_);
     }
 
