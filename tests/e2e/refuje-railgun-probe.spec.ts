@@ -37,6 +37,8 @@ async function ethCall(to: string, data: string): Promise<string> {
 test("refuje RAILGUN mode: ephemeral deployer, real proxy, requested owner", async ({ page }) => {
   const panelUrl = process.env.PANEL_URL;
   if (!panelUrl) throw new Error("PANEL_URL is required");
+  page.on("pageerror", (e) => console.log("[console pageerror]", e.message.slice(0, 200)));
+  page.on("console", (m) => { if (m.type() === "error") console.log("[console err]", m.text().slice(0, 160)); });
   await installShims(page);
   await page.goto(panelUrl);
 
