@@ -122,7 +122,8 @@ contract SafeOwnershipTest is Test {
     }
 
     /// Golden vector for the TS panel tests: the exact calldata the panel issues to the
-    /// canonical factory when creating a Safe, plus its predicted address.
+    /// factory when creating a Safe, the factory's creation code, and the actually-deployed
+    /// Safe address, so the TS prediction can be checked end-to-end against the real thing.
     function test_golden_vector_for_panel() public {
         bytes memory initializer = abi.encodeCall(
             Safe.setup, (_toArray(eoaOwner), 1, address(0), hex"", fallbackHandler, address(0), 0, payable(address(0)))
@@ -130,6 +131,7 @@ contract SafeOwnershipTest is Test {
         bytes memory calldata_ = abi.encodeWithSignature(
             "createProxyWithNonce(address,bytes,uint256)", singleton, initializer, uint256(7)
         );
+        SafeProxy deployed = factory.createProxyWithNonce(singleton, initializer, 7);
         string memory json = string.concat(
             "{",
             '"singleton":', '"', vm.toString(singleton), '",',
@@ -138,8 +140,10 @@ contract SafeOwnershipTest is Test {
             '"owner":', '"', vm.toString(eoaOwner), '",',
             '"threshold":1,',
             '"saltNonce":"7",',
+            '"proxyCreationCode":"', vm.toString(factory.proxyCreationCode()), '",',
             '"initializer":"', vm.toString(initializer), '",',
-            '"calldata":"', vm.toString(calldata_), '"',
+            '"calldata":"', vm.toString(calldata_), '",',
+            '"deployedSafe":"', vm.toString(address(deployed)), '"',
             "}"
         );
         vm.writeFile("safe-tests/.golden/safe-panel.json", json);

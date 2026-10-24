@@ -131,7 +131,7 @@ test("discovers EIP-6963 wallets, connects, reads, and gates owner controls", as
   await page.locator("#wallet-select").selectOption("anvil-viewer");
   await page.getByRole("button", { name: "Connect wallet" }).click();
   await expect(page.locator("#owner-panel")).toBeHidden();
-  await expect(page.locator("#owner-status")).toHaveText("Connected wallet is not the owner");
+  await expect(page.locator("#owner-status")).toHaveText("Connected wallet is not the owner · EOA");
 });
 
 test("executes a token transfer against Anvil", async ({ page }) => {
@@ -225,7 +225,7 @@ test("modular dashboard shows authority status and authority-gated admin", async
   await page.locator("#wallet-select").selectOption("anvil-viewer");
   await page.getByRole("button", { name: "Connect wallet" }).click();
   await expect(page.locator("#owner-panel")).toBeHidden();
-  await expect(page.locator("#owner-status")).toHaveText("Connected wallet is not authorized by the authority module");
+  await expect(page.locator("#owner-status")).toHaveText("Connected wallet is not authorized by the authority module · EOA");
 });
 
 test("modular cross-chain transfer routes through the bridge module", async ({ page }) => {
@@ -472,4 +472,63 @@ test("fully-private deploy builds the Relay Adapt batch with a one-time deployer
   const deployer = await recoverMessageAddress({ message: { raw: payloadHash }, signature });
   // The privacy property: the deployer key is fresh — not the connected wallet.
   expect(deployer.toLowerCase()).not.toBe(owner.toLowerCase());
+});
+
+test("creates a Safe from the panel and deploys with it as owner", async ({ page }) => {
+  const { safe } = loadDeployment() as typeof loadDeployment extends () => infer T ? T & { safe: { factory: string; singleton: string; fallbackHandler: string } } : never;
+  await installEip6963Wallets(page);
+  await page.goto(
+    `/?safefactory=${safe.factory}&safesingleton=${safe.singleton}&safefallback=${safe.fallbackHandler}`,
+  );
+  await page.getByRole("button", { name: "Connect wallet" }).click();
+
+  const ownerInput = page.locator("#deploy-form input[name=owner]");
+  const ownerStatus = page.locator("#deploy-owner-status");
+
+  // A plain address classifies as an EOA.
+  await ownerInput.fill(owner);
+  await expect(ownerStatus).toHaveText("EOA — signs with a private key.");
+
+  // Creating a Safe through the panel: connected account is the sole owner.
+  await page.locator("#create-safe-box summary").click();
+  await page.locator("#deploy-form textarea[name=safeOwners]").fill(owner);
+  await page.locator("#deploy-form input[name=safeThreshold]").fill("1");
+  await expect(page.locator("#safe-predicted")).toContainText("Predicted Safe address: 0x", { timeout: 20_000 });
+  const predicted = await page.locator("#safe-predicted").textContent();
+
+  await page.locator("#create-safe-button").click();
+  await expect(ownerStatus).toHaveText(/Safe — 1 owner, threshold 1\./, { timeout: 30_000 });
+  const safeAddress = await ownerInput.inputValue();
+  expect(safeAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+  // The predicted address is the address that was actually deployed.
+  expect(predicted).toContain(safeAddress);
+
+  // The Safe exists on-chain and answers getOwners with the connected account.
+  const OWNERS_SELECTOR = toFunctionSelector("function getOwners() view returns (address[])");
+  const response = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: safeAddress, data: OWNERS_SELECTOR }, "latest"] }),
+  });
+  const body = await response.json() as { result?: string };
+  expect(body.result).toBeDefined();
+  expect((body.result as string).toLowerCase()).toContain(owner.slice(2).toLowerCase());
+
+  // Deploy with the Safe as owner (legacy topology), then verify owner() on-chain.
+  await page.locator("#deploy-form button[type=submit]").click();
+  await expect(page.locator("#status-notice")).toHaveText("Token deployment confirmed.", { timeout: 60_000 });
+  const result = await page.locator("#deploy-result").textContent();
+  const match = result?.match(/Address: (0x[a-fA-F0-9]{40})/);
+  expect(match).not.toBeNull();
+  const deployedAddress = match?.[1];
+  if (!deployedAddress) throw new Error("The deploy result did not contain an address.");
+
+  const OWNER_SELECTOR = toFunctionSelector("function owner() view returns (address)");
+  const ownerResponse = await fetch(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: deployedAddress, data: OWNER_SELECTOR }, "latest"] }),
+  });
+  const ownerBody = await ownerResponse.json() as { result?: string };
+  expect(ownerBody.result?.slice(-40).toLowerCase()).toBe(safeAddress.slice(2).toLowerCase());
 });

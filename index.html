@@ -210,7 +210,19 @@
                     <option value="modular">Modular core + OwnedAuthority</option>
                   </select>
                 </label>
-                <label>Owner <input name="owner" type="text" placeholder="0x…" autocomplete="off" required /></label>
+                <label>Owner <input name="owner" type="text" placeholder="0x… (wallet, Safe, or any contract that can own)" autocomplete="off" required /></label>
+                <p class="field-help" id="deploy-owner-status" aria-live="polite"></p>
+                <details id="create-safe-box">
+                  <summary>Or create a new Safe to own this deployment</summary>
+                  <label>Safe owners (comma-separated addresses)
+                    <textarea name="safeOwners" rows="2" placeholder="0x…, 0x…" autocomplete="off"></textarea>
+                  </label>
+                  <label>Threshold <input name="safeThreshold" type="number" min="1" step="1" value="1" /></label>
+                  <label>Salt nonce <input name="safeSaltNonce" type="number" min="0" step="1" value="0" /></label>
+                  <output class="form-result" id="safe-predicted" aria-live="polite"></output>
+                  <button class="button button-secondary" id="create-safe-button" type="button">Create Safe</button>
+                  <p class="field-help">Deploys a Safe (v1.4.1 canonical singletons) through SafeProxyFactory and sets it as the owner above. Private chains and Anvil need a locally-deployed factory via ?safefactory=0x…&safesingleton=0x…&safefallback=0x…</p>
+                </details>
                 <label>Salt <input name="salt" type="text" value="token" autocomplete="off" required /></label>
                 <label>Name <input name="name" type="text" value="Token" required /></label>
                 <label>Symbol <input name="symbol" type="text" value="TKN" required /></label>

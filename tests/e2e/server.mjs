@@ -37,6 +37,20 @@ function loadArtifact(fileName, contractName = fileName) {
   return JSON.parse(readFileSync(path.join(root, `out/${fileName}.sol/${contractName}.json`), "utf8"));
 }
 
+/** Safe lib artifacts live in the dedicated `safe` profile build (out-safe). */
+function loadSafeArtifact(contractName) {
+  execFileSync("forge", ["build", "--profile", "safe"], { cwd: root, stdio: "inherit" });
+  return JSON.parse(readFileSync(path.join(root, `out-safe/${contractName}.sol/${contractName}.json`), "utf8"));
+}
+
+/** Deploys the SafeProxyFactory + singleton + fallback handler for the panel's creation flow. */
+async function deploySafeInfra(walletClient, publicClient) {
+  const fallbackHandler = await deployArtifact(walletClient, publicClient, loadSafeArtifact("CompatibilityFallbackHandler"));
+  const singleton = await deployArtifact(walletClient, publicClient, loadSafeArtifact("Safe"));
+  const factory = await deployArtifact(walletClient, publicClient, loadSafeArtifact("SafeProxyFactory"));
+  return { factory, singleton, fallbackHandler };
+}
+
 async function deployArtifact(walletClient, publicClient, artifact, args = []) {
   const hash = await walletClient.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode.object, args });
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
@@ -157,11 +171,12 @@ async function deployToken() {
   await publicClient.waitForTransactionReceipt({ hash: linkHash });
 
   const modular = await deployModularProfile(walletClient, publicClient, account);
+  const safe = await deploySafeInfra(walletClient, publicClient);
 
   mkdirSync(path.join(root, "tests/.e2e"), { recursive: true });
   writeFileSync(
     path.join(root, "tests/.e2e/deployment.json"),
-    JSON.stringify({ address, owner: account.address, adapter, gasService, modular }, null, 2),
+    JSON.stringify({ address, owner: account.address, adapter, gasService, modular, safe }, null, 2),
   );
   return { address, gasService };
 }

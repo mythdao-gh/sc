@@ -35,6 +35,8 @@ optimizer_runs = 200
 via_ir = false
 bytecode_hash = "none"
 test = "safe-tests"
+# scripts need via-IR (stack too deep without it); the safe profile doesn't need them
+script = "safe-tests"
 fs_permissions = [{ access = "read-write", path = "./safe-tests" }]
 
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options

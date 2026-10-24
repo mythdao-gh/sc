@@ -54,6 +54,15 @@ import {
   wethForChain,
 } from "./deploy";
 import {
+  buildCreateSafeCalldata,
+  buildSafeSetupInitializer,
+  classifyOwnerAddress,
+  predictSafeAddress,
+  safeAddressesForChain,
+  safeOverridesFromSearch,
+  type SafeDeploymentAddresses,
+} from "./safe-owner";
+import {
   TOKEN_COMPILER_VERSION,
   TOKEN_CONTRACT_IDENTIFIER,
   TOKEN_CREATION_BYTECODE,
@@ -279,6 +288,17 @@ function requireContractAddress(): Address {
 
 function setText(id: string, value: string): void {
   byId<HTMLElement>(id).textContent = value;
+}
+
+function getText(id: string): string {
+  return byId<HTMLElement>(id).textContent ?? "";
+}
+
+/** Reads a textarea form control (getInput only handles single-line inputs). */
+function getTextarea(form: HTMLFormElement, name: string): string {
+  const field = form.elements.namedItem(name);
+  if (field instanceof HTMLTextAreaElement && field.value.trim()) return field.value.trim();
+  throw new Error(`Enter a value for ${name}.`);
 }
 
 function setTitle(id: string, value: string): void {
@@ -618,6 +638,164 @@ function updateDeployPreview(): void {
   } catch (error) {
     output.textContent = getErrorMessage(error);
   }
+}
+
+// ── Owner identity & Safe creation (T-1.1) ──────────────────────────────────────────
+
+let ownerClassifyToken = 0;
+let currentSafeAddresses: SafeDeploymentAddresses | null = null;
+
+/** Live owner-field classification: EOA / Safe (N-of-M) / other contract / zero. */
+async function classifyDeployOwner(): Promise<void> {
+  const form = formById("deploy-form");
+  const ownerInput = form.elements.namedItem("owner");
+  const output = byId<HTMLElement>("deploy-owner-status");
+  const token = ++ownerClassifyToken;
+  const render = (text: string, tone: "info" | "error" = "info") => {
+    if (token !== ownerClassifyToken) return; // superseded by a newer input
+    output.textContent = text;
+    output.dataset.tone = tone;
+  };
+  const value = ownerInput instanceof HTMLInputElement ? ownerInput.value.trim() : "";
+  if (!value || !isAddress(value)) return render("");
+  const client = readClient;
+  if (!client) return render("Connect to a network to verify this owner address.");
+  try {
+    const status = await classifyOwnerAddress(client, getAddress(value));
+    if (status.kind === "zero") return render("The zero address cannot own anything.", "error");
+    if (status.kind === "eoa") return render("EOA — signs with a private key.");
+    if (status.kind === "safe") {
+      const count = status.owners?.length ?? 0;
+      return render(`Safe — ${count} owner${count === 1 ? "" : "s"}, threshold ${status.threshold}. Ownership actions run through its signers.`);
+    }
+    return render("Contract — not a Safe; make sure it can act as an owner.", "error");
+  } catch {
+    return render("Owner address not reachable on this network.", "error");
+  }
+}
+
+/** The Safe infrastructure for the current chain (canonical, or URL-param overrides). */
+function resolveSafeAddresses(): SafeDeploymentAddresses {
+  if (currentSafeAddresses) return currentSafeAddresses;
+  const chain = chainId ?? DEFAULT_CHAIN_ID;
+  const resolved = safeAddressesForChain(chain, safeOverridesFromSearch(window.location.search));
+  if (!resolved) {
+    throw new Error(
+      `This chain (${chain}) has no canonical Safe v1.4.1 deployment. Deploy a SafeProxyFactory locally and pass ?safefactory=0x…&safesingleton=0x…&safefallback=0x…`,
+    );
+  }
+  currentSafeAddresses = resolved;
+  return resolved;
+}
+
+/** Predicts the new Safe's address from the form inputs; needs a read client. */
+async function previewSafeAddress(): Promise<Address> {
+  const form = formById("deploy-form");
+  const addresses = resolveSafeAddresses();
+  const client = readClient;
+  if (!client) throw new Error("Connect to a network before creating a Safe.");
+  const owners = parseSafeOwners(getTextarea(form, "safeOwners"));
+  const threshold = Number(getInput(form, "safeThreshold"));
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > owners.length) {
+    throw new Error(`Threshold must be between 1 and the number of owners (${owners.length}).`);
+  }
+  const saltNonce = parseUint(getInput(form, "safeSaltNonce"), "Salt nonce");
+  const initializer = buildSafeSetupInitializer(owners, threshold, addresses.fallbackHandler);
+  const proxyCreationCode = await client.readContract({
+    address: addresses.proxyFactory,
+    abi: [{ name: "proxyCreationCode", type: "function", stateMutability: "pure", inputs: [], outputs: [{ type: "bytes" }] }] as const,
+    functionName: "proxyCreationCode",
+  }) as Hex;
+  return predictSafeAddress(addresses.proxyFactory, addresses.singleton, proxyCreationCode, initializer, saltNonce);
+}
+
+function parseSafeOwners(value: string): Address[] {
+  const parts = value.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0) throw new Error("Enter at least one Safe owner address.");
+  const owners = parts.map((part, index) => parseAddress(part, `Safe owner ${index + 1}`));
+  return [...new Set(owners.map((a) => a.toLowerCase() as Address))].map((a) => getAddress(a));
+}
+
+/** Deploys the Safe via SafeProxyFactory.createProxyWithNonce and adopts it as owner. */
+async function createSafeFromPanel(): Promise<void> {
+  const addresses = resolveSafeAddresses();
+  if (!provider || !walletClient || !account) throw new Error("Connect a wallet before creating a Safe.");
+  const form = formById("deploy-form");
+  const owners = parseSafeOwners(getTextarea(form, "safeOwners"));
+  const threshold = Number(getInput(form, "safeThreshold"));
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > owners.length) {
+    throw new Error(`Threshold must be between 1 and the number of owners (${owners.length}).`);
+  }
+  const saltNonce = parseUint(getInput(form, "safeSaltNonce"), "Salt nonce");
+  const initializer = buildSafeSetupInitializer(owners, threshold, addresses.fallbackHandler);
+  const callData = buildCreateSafeCalldata(addresses.singleton, initializer, saltNonce);
+  const client = readClient;
+  if (!client) throw new Error("Connect to a network before creating a Safe.");
+  const proxyCreationCode = await client.readContract({
+    address: addresses.proxyFactory,
+    abi: [{ name: "proxyCreationCode", type: "function", stateMutability: "pure", inputs: [], outputs: [{ type: "bytes" }] }] as const,
+    functionName: "proxyCreationCode",
+  }) as Hex;
+  const predicted = predictSafeAddress(addresses.proxyFactory, addresses.singleton, proxyCreationCode, initializer, saltNonce);
+  const hash = await walletClient.sendTransaction({
+    account,
+    chain: chainId !== undefined ? getSupportedChain(chainId) : undefined,
+    to: addresses.proxyFactory,
+    data: callData,
+  });
+  setStatus(`Safe creation submitted: ${shortenAddress(hash, 10)}`, "info");
+  await client.waitForTransactionReceipt({ hash });
+  const ownerInput = form.elements.namedItem("owner");
+  if (ownerInput instanceof HTMLInputElement) ownerInput.value = predicted;
+  byId<HTMLOutputElement>("safe-predicted").textContent = `Safe deployed at ${predicted} — set as owner.`;
+  setStatus(`Safe created at ${predicted} and set as the deployment owner.`, "success");
+  addActivity(`Safe ${predicted} created (owners: ${owners.length}, threshold: ${threshold})`, "success");
+  void classifyDeployOwner();
+  updateDeployPreview();
+}
+
+/** Wires owner classification and the Safe-creation flow into the deploy form. */
+function attachSafeOwnershipHandlers(): void {
+  const form = formById("deploy-form");
+  const ownerInput = form.elements.namedItem("owner");
+  if (ownerInput instanceof HTMLInputElement) ownerInput.addEventListener("input", () => void classifyDeployOwner());
+
+  // Live predicted-address preview while the Safe parameters change.
+  const previewOutput = byId<HTMLOutputElement>("safe-predicted");
+  let previewToken = 0;
+  const preview = async () => {
+    const token = ++previewToken;
+    const ownersField = form.elements.namedItem("safeOwners");
+    const owners = ownersField instanceof HTMLTextAreaElement ? ownersField.value : "";
+    if (!owners.trim()) {
+      previewOutput.textContent = "";
+      return;
+    }
+    try {
+      const predicted = await previewSafeAddress();
+      if (token === previewToken) previewOutput.textContent = `Predicted Safe address: ${predicted}`;
+    } catch (error) {
+      // Preview failures are non-fatal; show the reason but let the user continue.
+      if (token === previewToken) previewOutput.textContent = getErrorMessage(error);
+    }
+  };
+  for (const name of ["safeOwners", "safeThreshold", "safeSaltNonce"]) {
+    const field = form.elements.namedItem(name);
+    if (field instanceof HTMLElement) field.addEventListener("input", () => void preview());
+  }
+
+  const createButton = byId<HTMLButtonElement>("create-safe-button");
+  createButton.addEventListener("click", async () => {
+    createButton.disabled = true;
+    try {
+      await createSafeFromPanel();
+    } catch (error) {
+      const message = getErrorMessage(error);
+      byId<HTMLOutputElement>("safe-predicted").textContent = message;
+      setStatus(message, "error");
+    }
+    createButton.disabled = false;
+  });
 }
 
 type DeployGasReport = {
@@ -1555,15 +1733,40 @@ function renderAuthoritySummary(): void {
     const finalized = moduleSetFinalized ? " · module set finalized" : "";
     const bridge = bridgeAddress ? ` · bridge ${shortenAddress(bridgeAddress)}` : "";
     setText("owner-status", `${mode}${finalized}${bridge}`);
+    if (authorityOwner && readClient) void describeOwnerIdentity(authorityOwner);
     return;
   }
   label.textContent = "Contract owner";
   if (ownerAddress) {
     setText("owner-address", shortenAddress(ownerAddress));
     setTitle("owner-address", ownerAddress);
+    if (readClient) void describeOwnerIdentity(ownerAddress);
   } else {
     setText("owner-address", "Unavailable");
     setTitle("owner-address", "");
+  }
+}
+
+let ownerIdentityToken = 0;
+
+/** Appends the owner's identity (Safe N-of-M / EOA / other contract) to the owner summary. */
+async function describeOwnerIdentity(owner: Address): Promise<void> {
+  const token = ++ownerIdentityToken;
+  const client = readClient;
+  if (!client) return;
+  try {
+    const status = await classifyOwnerAddress(client, owner);
+    if (token !== ownerIdentityToken) return; // superseded by a newer render
+    if (status.kind === "safe") {
+      const count = status.owners?.length ?? 0;
+      setText("owner-status", (getText("owner-status") || "").replace(/ · Safe.*$/, "") + ` · Safe ${count}-of-${status.threshold}`);
+    } else if (status.kind === "eoa") {
+      setText("owner-status", (getText("owner-status") || "") + " · EOA");
+    } else if (status.kind === "contract") {
+      setText("owner-status", (getText("owner-status") || "") + " · custom contract");
+    }
+  } catch {
+    // identity enrichment is best-effort
   }
 }
 
@@ -1916,6 +2119,7 @@ async function syncWallet(nextAccount?: Address): Promise<void> {
   account = accounts[0] ? getAddress(accounts[0]) : undefined;
   const rawChainId = await provider.request({ method: "eth_chainId" });
   chainId = Number.parseInt(rawChainId, 16);
+  currentSafeAddresses = null; // Safe infrastructure is per-chain; re-resolve after a switch
   const activeChain = getSupportedChain(chainId);
   if (activeChain) selectedChainId = activeChain.id;
   walletClient = account ? createWalletClientForChain(chainId, provider) : undefined;
@@ -1935,6 +2139,7 @@ function resetWallet(): void {
   contractStateReady = false;
   account = undefined;
   chainId = undefined;
+  currentSafeAddresses = null;
   walletClient = undefined;
   readClient = createReadClient(selectedChainId);
   ownerAddress = undefined;
@@ -2045,6 +2250,7 @@ function initialize(): void {
   attachReadHandlers();
   attachPublicHandlers();
   attachDeployHandlers();
+  attachSafeOwnershipHandlers();
   wireProviderEvents();
   renderWalletOptions();
   renderConnection();

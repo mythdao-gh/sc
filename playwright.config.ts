@@ -18,6 +18,6 @@ export default defineConfig({
     command: "node tests/e2e/server.mjs",
     url: "http://127.0.0.1:5173",
     reuseExistingServer: false,
-    timeout: 120_000,
+    timeout: 300_000,
   },
 });
