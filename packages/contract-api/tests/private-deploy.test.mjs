@@ -139,3 +139,106 @@ describe("runPrivateDeploy", () => {
     assert.equal(ephemeral.sent.length, 0, "no deployment after a funding failure");
   });
 });
+
+describe("broadcaster-submitted funding (T-1.5)", () => {
+  function broadcasterFunding({ withBroadcaster = true } = {}) {
+    const calls = { selfSubmit: 0, broadcasterSubmit: 0 };
+    const broadcasterSelection = withBroadcaster
+      ? {
+          client: {
+            submit: async (tx) => {
+              calls.broadcasterSubmit += 1;
+              return "0xbroadcasttx";
+            },
+          },
+          fee: { tokenAddress: "0x4200000000000000000000000000000000000006", amount: 1_000_000_000_000n, recipientAddress: "0zk1qbroadcaster" },
+          feeTokenDetails: { tokenAddress: "0x4200000000000000000000000000000000000006", feePerUnitGas: 1_000_000_000n },
+        }
+      : undefined;
+    const context = createRailgunContext({
+      chainId: 8453,
+      railgunAddress: "0zk1qtest",
+      sdk: {
+        estimateNativeUnshield: async () => 300_000n,
+        proveNativeUnshield: async () => {},
+        populateNativeUnshield: async (input) => ({
+          to: "0x7777777777777777777777777777777777777777",
+          data: "0xbeef",
+          value: 0n,
+          nullifiers: ["0x01"],
+          _input: input,
+        }),
+        populateNativeShield: async (amount, from) => ({
+          to: "0x8888888888888888888888888888888888888888",
+          data: "0xshield",
+          value: amount,
+          _from: from,
+        }),
+      },
+      publicClient: {
+        waitForTransactionReceipt: async ({ hash }) => ({ transactionHash: hash, status: "success" }),
+      },
+      unshieldFeeBps: 25n,
+      broadcaster: broadcasterSelection,
+      selfSubmit: async (tx) => {
+        calls.selfSubmit += 1;
+        return "0xfundtx";
+      },
+    });
+    return { calls, context };
+  }
+
+  /** Drains the fund() generator to completion and returns its result. */
+  async function runFund(context, to = EPHEMERAL, amount = 100n) {
+    const gen = context.fund(to, amount);
+    let step = await gen.next();
+    while (!step.done) step = await gen.next();
+    return step.value;
+  }
+
+  it("funding submits through the broadcaster; the wallet never signs", async () => {
+    const { calls, context } = broadcasterFunding();
+    const result = await runFund(context);
+    assert.equal(calls.selfSubmit, 0, "selfSubmit must not run when a broadcaster is configured");
+    assert.equal(calls.broadcasterSubmit, 1);
+    assert.equal(result.txHashes[0], "0xbroadcasttx");
+  });
+
+  it("the funding transaction is built with public-wallet-free terms (broadcaster fee, no public wallet)", async () => {
+    let capturedInput;
+    const { context } = broadcasterFunding();
+    // Recreate the mock with capture on populate:
+    const context2 = createRailgunContext({
+      chainId: 8453,
+      railgunAddress: "0zk1qtest",
+      sdk: {
+        estimateNativeUnshield: async () => 300_000n,
+        proveNativeUnshield: async () => {},
+        populateNativeUnshield: async (input) => {
+          capturedInput = input;
+          return { to: "0x7777777777777777777777777777777777777777", data: "0xbeef", value: 0n, nullifiers: ["0x01"] };
+        },
+        populateNativeShield: async (amount, from) => ({ to: "0x8888888888888888888888888888888888888888", data: "0xshield", value: amount }),
+      },
+      publicClient: { waitForTransactionReceipt: async ({ hash }) => ({ transactionHash: hash, status: "success" }) },
+      unshieldFeeBps: 25n,
+      broadcaster: {
+        client: { submit: async () => "0xbroadcasttx" },
+        fee: { tokenAddress: "0x4200000000000000000000000000000000000006", amount: 1_000_000_000_000n, recipientAddress: "0zk1qbroadcaster" },
+        feeTokenDetails: { tokenAddress: "0x4200000000000000000000000000000000000006", feePerUnitGas: 1_000_000_000n },
+      },
+      selfSubmit: async () => "0xfundtx",
+    });
+    await runFund(context2);
+    assert.equal(capturedInput.sendWithPublicWallet, false);
+    assert.equal(capturedInput.broadcasterFee?.amount, 1_000_000_000_000n);
+    assert.equal(capturedInput.broadcasterFee?.recipientAddress, "0zk1qbroadcaster");
+  });
+
+  it("without a broadcaster configured, funding falls back to selfSubmit (visible link)", async () => {
+    const { calls, context } = broadcasterFunding({ withBroadcaster: false });
+    await runFund(context);
+    assert.equal(calls.broadcasterSubmit, 0);
+    assert.equal(calls.selfSubmit, 1, "self-signed fallback is the explicit fallback path");
+  });
+});

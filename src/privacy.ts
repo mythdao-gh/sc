@@ -136,6 +136,9 @@ export interface RailgunFundingDeps {
   publicClient: PublicClient;
   walletClient: WalletClient;
   account: Address;
+  /** ERC-20 the broadcaster fee is paid in (the chain's wrapped base token). When
+   *  absent, funding falls back to a self-signed submission (the visible-link caveat). */
+  feeTokenAddress?: Address;
   onStatus?: (message: string) => void;
 }
 
@@ -153,6 +156,13 @@ export async function resolveRailgunFunding(
   }
   const { bootstrapRailgunFunding } = await import("./railgun-session");
   return bootstrapRailgunFunding({ chain, ...deps });
+}
+
+declare global {
+  interface Window {
+    /** Test hook: e2e injects a funding stand-in here. */
+    __contractApiFunding?: () => Promise<import("@gkgo/contract-api/railgun").FundingSource>;
+  }
 }
 
 // --- Fully-private batch execution (Phase F) ---

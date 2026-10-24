@@ -71,6 +71,8 @@ export interface RailgunBootstrapOpts {
   /** The connected wallet: signs the derivation messages and self-submits. */
   walletClient: WalletClient;
   account: Address;
+  /** ERC-20 the broadcaster fee is paid in; enables anonymous broadcaster funding. */
+  feeTokenAddress?: Address;
   onStatus?: (message: string) => void;
 }
 
@@ -87,10 +89,55 @@ export async function bootstrapRailgunSession(opts: RailgunBootstrapOpts): Promi
   return bootstrapRailgunFundingInner(opts);
 }
 
-/** Funding-source view of the session (private-deploy pipeline, Phase C). */
+/**
+ * Funding-source view of the session (private-deploy pipeline, Phase C).
+ *
+ * With a fee token configured, funding selects a Broadcaster and the unshield
+ * is submitted over Waku — the connected wallet never signs, so the
+ * wallet→ephemeral-deployer link disappears from the chain. Without one (or
+ * when no broadcaster is available for the fee token), it falls back to a
+ * self-signed submission and the submitter is visible on-chain.
+ */
 export async function bootstrapRailgunFunding(opts: RailgunBootstrapOpts): Promise<FundingSource> {
   const session = await bootstrapRailgunFundingInner(opts);
-  return session.contextWith();
+  if (!opts.feeTokenAddress) {
+    return session.contextWith();
+  }
+  const status = opts.onStatus ?? ((): void => undefined);
+  const { selectBroadcasterForContext } = await import("@gkgo/contract-api/railgun");
+  try {
+    // The unshield's own gas estimate drives the broadcaster fee; the SDK
+    // prices the fee from these terms when proving the funding transaction.
+    // A shape-only estimate: the unshield's gas is roughly constant for a given
+    // amount; the SDK prices the broadcaster fee from the selected broadcaster's
+    // feePerUnitGas when it populates the funding transaction.
+    const gasEstimate = await session.sdk.estimateNativeUnshield({
+      to: opts.account ?? "0x0000000000000000000000000000000000000000",
+      amount: 0n,
+      sendWithPublicWallet: false,
+    });
+    const feeAmount = await calculateBroadcasterFee({
+      feeTokenAddress: opts.feeTokenAddress,
+      feePerUnitGas: 1n,
+      gasEstimate,
+      publicClient: opts.publicClient,
+    });
+    const selection = await selectBroadcasterForContext({
+      chainId: opts.chain.id,
+      feeTokenAddress: opts.feeTokenAddress,
+      feeAmount,
+      overallBatchMinGasPrice: (await opts.publicClient.estimateFeesPerGas()).maxFeePerGas ?? 0n,
+      onStatus: (s) => status(`broadcaster: ${s}`),
+    });
+    status("broadcaster selected — funding will be submitted anonymously over Waku");
+    return session.contextWith(selection);
+  } catch (error) {
+    status(
+      `broadcaster selection failed (${error instanceof Error ? error.message : String(error)}); ` +
+        "falling back to a self-signed funding submission — the submitting wallet will be visible on-chain",
+    );
+    return session.contextWith();
+  }
 }
 
 async function bootstrapRailgunFundingInner(opts: RailgunBootstrapOpts): Promise<RailgunSession> {
