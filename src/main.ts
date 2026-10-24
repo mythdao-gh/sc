@@ -875,7 +875,7 @@ function renderPrivacyGate(): void {
   help.hidden = supported;
   help.textContent = supported
     ? ""
-    : "Private deployment is unavailable on this network (RAILGUN covers Ethereum, Arbitrum and Base — not Optimism).";
+    : "Private deployment is unavailable on this network (RAILGUN covers Ethereum, BNB Chain, Polygon, Arbitrum and Base — not Optimism).";
 }
 
 function renderDeploymentResult(result: DeploymentResult): void {
@@ -1301,7 +1301,7 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
   // appears on-chain; addresses are precomputed before anything is sent.
   if (modeField instanceof HTMLSelectElement && modeField.value === "railgun-full") {
     if (!isPrivacySupported(chainId)) {
-      throw new Error("Fully-private deployment is not available on this network (RAILGUN covers Ethereum, Arbitrum and Base).");
+      throw new Error("Fully-private deployment is not available on this network (RAILGUN covers Ethereum, BNB Chain, Polygon, Arbitrum and Base).");
     }
     if (!provider || !readClient || !walletClient || !account) {
       throw new Error("Connect a wallet before deploying.");
@@ -1345,7 +1345,7 @@ async function deployFromWallet(form: HTMLFormElement): Promise<void> {
 
   if (modeField instanceof HTMLSelectElement && modeField.value === "railgun") {
     if (!isPrivacySupported(chainId)) {
-      throw new Error("Private deployment is not available on this network (RAILGUN covers Ethereum, Arbitrum and Base).");
+      throw new Error("Private deployment is not available on this network (RAILGUN covers Ethereum, BNB Chain, Polygon, Arbitrum and Base).");
     }
     if (!provider || !readClient) throw new Error("Connect a wallet before deploying.");
     const rpcUrl = getRpcUrl(targetChain.id);

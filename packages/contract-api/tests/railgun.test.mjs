@@ -57,7 +57,7 @@ function makeDeps(overrides = {}) {
 
 describe("network mapping", () => {
   it("covers mainnet, arbitrum, base, hardhat — not optimism", () => {
-    assert.deepEqual([...RAILGUN_CHAIN_IDS].sort((a, b) => a - b), [1, 8453, 31337, 42161]);
+    assert.deepEqual([...RAILGUN_CHAIN_IDS].sort((a, b) => a - b), [1, 56, 137, 8453, 31337, 42161]);
     assert.equal(networkNameForChain(1), "Ethereum");
     assert.equal(networkNameForChain(8453), "Base");
     assert.equal(networkNameForChain(42161), "Arbitrum");
@@ -171,6 +171,6 @@ describe("RailgunContext", () => {
 
   it("registers with per-chain availability", async () => {
     assert.deepEqual(railgunContextFactory.kind, "railgun");
-    assert.deepEqual([...railgunContextFactory.chains].sort((a, b) => a - b), [1, 8453, 31337, 42161]);
+    assert.deepEqual([...railgunContextFactory.chains].sort((a, b) => a - b), [1, 56, 137, 8453, 31337, 42161]);
   });
 });
