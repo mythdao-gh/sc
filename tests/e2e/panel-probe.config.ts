@@ -8,7 +8,7 @@ import { defineConfig } from "@playwright/test";
  */
 export default defineConfig({
   testDir: ".",
-  testMatch: /refuje-railgun-probe\.spec\.ts/,
+  testMatch: /refuje-railgun-probe\.spec\.ts|panels-render-probe\.spec\.ts/,
   timeout: 120_000,
   use: {
     headless: true,
