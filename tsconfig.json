@@ -16,11 +16,14 @@
     "noEmit": true,
     "skipLibCheck": true,
     "types": [
-      "vite/client"
+      "vite/client",
+      "svelte"
     ]
   },
   "include": [
     "src/**/*.ts",
-    "vite.config.ts"
+    "src/**/*.svelte",
+    "vite.config.ts",
+    "svelte.config.js"
   ]
 }
