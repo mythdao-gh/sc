@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RAILGUN_CHAIN_IDS, chainIdForNetwork, networkNameForChain } from "../../packages/contract-api/src/railgun/networks.ts";
+import { RAILGUN_CHAIN_IDS, chainIdForNetwork, networkNameForChain } from "../../../contract-api/src/railgun/networks.ts";
 
 test("RAILGUN chains: Ethereum, BNB, Polygon, Arbitrum, Base (+Hardhat for tests)", () => {
   assert.deepEqual([...RAILGUN_CHAIN_IDS].sort((a, b) => a - b), [1, 56, 137, 8453, 31337, 42161]);
