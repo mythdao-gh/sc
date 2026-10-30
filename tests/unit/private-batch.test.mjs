@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { generatePrivateKey } from "viem/accounts";
-import { privateKeyToAccount } from "viem/accounts";
-import { keccak256, encodeAbiParameters, recoverMessageAddress, getCreateAddress, decodeFunctionData } from "viem";
+import { Wallet } from "ethers";
+import { AbiCoder, getCreateAddress, Interface, keccak256, ParamType, verifyMessage, getBytes } from "ethers";
+const encodeAbiParameters = (types, values) => AbiCoder.defaultAbiCoder().encode(types.map((t) => (typeof t === "string" ? t : ParamType.from(t))), values);
 import { buildPrivateDeployBatch } from "../../src/private-batch.ts";
 import { primedForwarderAbi } from "../../src/abi.ts";
 
@@ -21,8 +21,8 @@ const OPTS = {
 
 describe("buildPrivateDeployBatch", () => {
   it("builds [deployCreate2, prime(sig)] with precomputed addresses", async () => {
-    const deployerKey = generatePrivateKey();
-    const deployer = privateKeyToAccount(deployerKey).address;
+    const deployerKey = Wallet.createRandom().privateKey;
+    const deployer = new Wallet(deployerKey).address;
     const batch = await buildPrivateDeployBatch({ ...OPTS, deployerKey });
 
     assert.equal(batch.calls.length, 2, "proxy deploy + prime");
@@ -34,19 +34,19 @@ describe("buildPrivateDeployBatch", () => {
     // The proxy address binds the one-time deployer key (baked into initcode).
     const again = await buildPrivateDeployBatch({ ...OPTS, deployerKey });
     assert.equal(again.proxyAddress, batch.proxyAddress, "deterministic for the same key");
-    const other = await buildPrivateDeployBatch({ ...OPTS, deployerKey: generatePrivateKey() });
+    const other = await buildPrivateDeployBatch({ ...OPTS, deployerKey: Wallet.createRandom().privateKey });
     assert.notEqual(other.proxyAddress, batch.proxyAddress, "a different key moves the address");
   });
 
   it("signs the exact (proxy, code, config) payload the contract verifies", async () => {
-    const deployerKey = generatePrivateKey();
-    const deployer = privateKeyToAccount(deployerKey).address;
+    const deployerKey = Wallet.createRandom().privateKey;
+    const deployer = new Wallet(deployerKey).address;
     const batch = await buildPrivateDeployBatch({ ...OPTS, deployerKey });
 
     const primeCall = batch.calls.at(-1);
     assert.equal(primeCall.to, batch.proxyAddress);
     // Decode the prime args: creationCode, config, signature.
-    const decoded = decodeFunctionData({ abi: primedForwarderAbi, data: primeCall.data });
+    const decoded = new Interface(primedForwarderAbi).parseTransaction({ data: primeCall.data });
     const [creationCode, config, signature] = decoded.args;
 
     const payloadHash = keccak256(
@@ -55,18 +55,15 @@ describe("buildPrivateDeployBatch", () => {
         [batch.proxyAddress, keccak256(creationCode), keccak256(config)],
       ),
     );
-    const recovered = await recoverMessageAddress({
-      message: { raw: payloadHash },
-      signature,
-    });
+    const recovered = verifyMessage(getBytes(payloadHash), signature);
     assert.equal(recovered.toLowerCase(), deployer.toLowerCase(), "signature recovers the deployer key");
   });
 
   it("skips the proxy deploy when the proxy already exists (idempotent)", async () => {
-    const deployerKey = generatePrivateKey();
+    const deployerKey = Wallet.createRandom().privateKey;
     const first = await buildPrivateDeployBatch({ ...OPTS, deployerKey });
     const existingClient = {
-      getCode: async ({ address }) =>
+      getCode: async (address) =>
         address.toLowerCase() === first.proxyAddress.toLowerCase() ? "0x1234" : "0x",
     };
     const second = await buildPrivateDeployBatch({ ...OPTS, deployerKey, publicClient: existingClient });
@@ -75,7 +72,7 @@ describe("buildPrivateDeployBatch", () => {
   });
 
   it("modular topology includes the shared authority deploy when missing", async () => {
-    const deployerKey = generatePrivateKey();
+    const deployerKey = Wallet.createRandom().privateKey;
     const batch = await buildPrivateDeployBatch({
       ...OPTS,
       topology: "modular",
@@ -89,7 +86,7 @@ describe("buildPrivateDeployBatch", () => {
       topology: "modular",
       deployerKey,
       publicClient: {
-        getCode: async ({ address }) => (address.toLowerCase() === authority.toLowerCase() ? "0x1234" : "0x"),
+        getCode: async (address) => (address.toLowerCase() === authority.toLowerCase() ? "0x1234" : "0x"),
       },
     });
     assert.equal(withAuthority.calls.length, 2);

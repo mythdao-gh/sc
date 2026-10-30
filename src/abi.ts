@@ -1,4 +1,4 @@
-import type { Abi } from "viem";
+import type { InterfaceAbi } from "ethers";
 
 /**
  * The public ABI for Token.sol and the ERC-20/cross-chain methods it inherits.
@@ -209,7 +209,7 @@ export const tokenAbi = [
     ],
     outputs: [{ name: "", type: "bytes4" }],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** Modular core views and authority-gated administration (ModularTokenCore.sol). */
 export const modularCoreAbi = [
@@ -312,7 +312,7 @@ export const modularCoreAbi = [
       { name: "capabilities", type: "uint256", indexed: false },
     ],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** The multi-tenant ERC-7786 bridge module entrypoints (ERC7786BridgeModule.sol).
  *  Every call names the tenant core explicitly; the bridge is shared infrastructure. */
@@ -371,7 +371,7 @@ export const bridgeModuleAbi = [
     ],
     outputs: [{ name: "", type: "bytes4" }],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** Authority adapters: OwnedAuthority exposes owner(); NullAuthority exposes isNullAuthority. */
 export const authorityAbi = [
@@ -409,7 +409,7 @@ export const authorityAbi = [
     inputs: [{ name: "core", type: "address" }],
     outputs: [{ name: "", type: "address" }],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** The CreateX entrypoint used by script/Deploy.s.sol for deterministic deployments. */
 export const createXAbi = [
@@ -433,7 +433,7 @@ export const createXAbi = [
     ],
     outputs: [{ name: "newContract", type: "address" }],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** The primed forwarder's own surface (its fallback forwards everything else). */
 export const primedForwarderAbi = [
@@ -472,7 +472,7 @@ export const primedForwarderAbi = [
     inputs: [],
     outputs: [{ name: "", type: "address" }],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** The subset of OpenZeppelin's AxelarGatewayAdapter the UI reads to prepare gas payments. */
 export const axelarAdapterAbi = [
@@ -490,7 +490,7 @@ export const axelarAdapterAbi = [
     inputs: [{ name: "chain", type: "bytes" }],
     outputs: [{ name: "", type: "bytes" }],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;
 
 /** AxelarGasService — prepays destination-chain execution for a callContract message. */
 export const axelarGasServiceAbi = [
@@ -507,4 +507,4 @@ export const axelarGasServiceAbi = [
     ],
     outputs: [],
   },
-] as const satisfies Abi;
+] as const satisfies InterfaceAbi;

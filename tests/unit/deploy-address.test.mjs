@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encodeAbiParameters, concat } from "viem";
+import { AbiCoder, concat, ParamType } from "ethers";
+const encodeAbiParameters = (types, values) => AbiCoder.defaultAbiCoder().encode(types.map((t) => (typeof t === "string" ? t : ParamType.from(t))), values);
 import {
   AUTHORITY_SALT,
   BRIDGE_SALT,

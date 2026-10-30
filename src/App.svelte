@@ -9,26 +9,60 @@
    */
   import { onMount } from "svelte";
   import {
+    AbiCoder,
+    BrowserProvider,
     concat,
-    createPublicClient,
-    createWalletClient,
-    custom,
-    encodeAbiParameters,
-    encodeFunctionData,
+    Contract,
     formatUnits,
     getAddress,
-    http,
+    Interface,
     isAddress,
+    JsonRpcProvider,
     parseEther,
     parseUnits,
-    zeroAddress,
-    type Address,
-    type EIP1193Provider,
-    type Hash,
-    type Hex,
-    type PublicClient,
-    type WalletClient,
-  } from "viem";
+    ZeroAddress,
+    type Signer,
+  } from "ethers";
+  import type { Address, Hex } from "@gkgo/contract-api";
+  import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
+  type Hash = Hex;
+  /** Read side: an ethers Provider satisfies this (call/getCode/getLogs/…). */
+  interface PublicClient {
+    call(tx: { to: string; data: string }): Promise<string>;
+    getCode(address: string): Promise<string>;
+    getLogs(filter: { address?: string | string[]; topics?: (string | null)[]; fromBlock?: number | bigint; toBlock?: number | bigint }): Promise<unknown[]>;
+    estimateGas(tx: { from?: string; to: string; data: string }): Promise<bigint>;
+    waitForTransaction(hash: string): Promise<{ status: number | null; transactionHash: string; blockNumber: number } | null>;
+    getBalance(address: string): Promise<bigint>;
+    getFeeData(): Promise<{ gasPrice: bigint | null; maxFeePerGas: bigint | null; maxPriorityFeePerGas: bigint | null }>;
+  }
+  type WalletClient = Signer;
+  const zeroAddress = ZeroAddress as Address;
+  const coder = AbiCoder.defaultAbiCoder();
+  const encodeAbiParameters = (types: readonly { type: string }[], values: readonly unknown[]): Hex =>
+    coder.encode(types.map((t) => ParamType.from(t)), values as never) as Hex;
+  const encodeFunctionData = (opts: { abi: unknown; functionName: string; args?: readonly unknown[] }): Hex => {
+    const iface = new Interface(opts.abi as never);
+    const frags = iface.fragments.filter(
+      (f): f is import("ethers").FunctionFragment => f.type === "function" && (f as import("ethers").FunctionFragment).name === opts.functionName,
+    );
+    const frag = frags.length === 1 ? frags[0] : frags.find((f) => f.inputs.length === (opts.args ?? []).length);
+    if (!frag) throw new Error(`no overload of ${opts.functionName} takes ${(opts.args ?? []).length} args`);
+    return iface.encodeFunctionData(frag, opts.args ?? []) as Hex;
+  };
+  /** viem-style readContract on an ethers provider (single output unwrapped). */
+  async function readContractCall(
+    client: PublicClient,
+    opts: { address: Address; abi: unknown; functionName: string; args?: readonly unknown[] },
+  ): Promise<any> {
+    const iface = new Interface(opts.abi as never);
+    const raw = await client.call({
+      to: opts.address,
+      data: iface.encodeFunctionData(opts.functionName, opts.args ?? []),
+    });
+    const out = iface.decodeFunctionResult(opts.functionName, raw);
+    return out.length === 1 ? out[0] : out;
+  }
   import {
     primedForwarderAbi,
     authorityAbi,
@@ -40,7 +74,8 @@
     tokenAbi,
   } from "./abi";
   import { createDirectContext } from "@gkgo/contract-api";
-  import { generatePrivateKey } from "viem/accounts";
+  import { Wallet } from "ethers";
+
   import {
     createEphemeralWallet,
     deployPrivately,
@@ -304,7 +339,7 @@
 
   function parseAddress(value: string, label: string): Address {
     if (!isAddress(value)) throw new Error(`${label} must be a valid address.`);
-    return getAddress(value);
+    return getAddress(value) as Address;
   }
 
   function parseChainId(value: string): number {
@@ -373,14 +408,19 @@
   function createReadClient(targetChainId: number, transportProvider?: EIP1193Provider): ReadClient | undefined {
     const chain = getSupportedChain(targetChainId);
     if (!chain) return undefined;
-    if (transportProvider) return createPublicClient({ chain, transport: custom(transportProvider) });
+    if (transportProvider) return new BrowserProvider(transportProvider, chain?.id) as never as PublicClient;
     const rpcUrl = getRpcUrl(targetChainId);
-    return rpcUrl ? createPublicClient({ chain, transport: http(rpcUrl) }) : undefined;
+    return rpcUrl ? (new JsonRpcProvider(rpcUrl, chain?.id) as never as PublicClient) : undefined;
   }
 
-  function createWalletClientForChain(targetChainId: number, transportProvider: EIP1193Provider): WriteClient | undefined {
+  async function createWalletClientForChain(
+    targetChainId: number,
+    transportProvider: EIP1193Provider,
+  ): Promise<WriteClient | undefined> {
     const chain = getSupportedChain(targetChainId);
-    return chain ? createWalletClient({ chain, transport: custom(transportProvider) }) : undefined;
+    return transportProvider
+      ? ((await new BrowserProvider(transportProvider, chain?.id).getSigner()) as never as WriteClient)
+      : undefined;
   }
 
   function setNotice(notice: Notice, message: string | undefined, kind: NoticeKind = "info"): void {
@@ -484,13 +524,13 @@
     ownerAddress = undefined;
     renderConnection();
     const accounts = nextAccount ? [nextAccount] : ((await provider.request({ method: "eth_accounts" })) as Address[]);
-    account = accounts[0] ? getAddress(accounts[0]) : undefined;
+    account = accounts[0] ? (getAddress(accounts[0]) as Address) : undefined;
     const rawChainId = (await provider.request({ method: "eth_chainId" })) as string;
     chainId = Number.parseInt(rawChainId, 16);
     currentSafeAddresses = null; // Safe infrastructure is per-chain; re-resolve after a switch
     const activeChain = getSupportedChain(chainId);
     if (activeChain) selectedChainId = activeChain.id;
-    walletClient = account ? createWalletClientForChain(chainId, provider) : undefined;
+    walletClient = account ? await createWalletClientForChain(chainId, provider) : undefined;
     readClient = activeChain ? createReadClient(activeChain.id, provider) : createReadClient(selectedChainId);
     restoreSessionDeployment(activeChain?.id ?? selectedChainId);
     if (!deployForm.owner && account) deployForm.owner = account;
@@ -501,9 +541,9 @@
 
   function unwireProviderEvents(): void {
     if (!boundProvider || !boundProviderHandlers) return;
-    boundProvider.removeListener("accountsChanged", boundProviderHandlers.accountsChanged);
-    boundProvider.removeListener("chainChanged", boundProviderHandlers.chainChanged);
-    boundProvider.removeListener("disconnect", boundProviderHandlers.disconnect);
+    boundProvider.removeListener?.("accountsChanged", boundProviderHandlers.accountsChanged);
+    boundProvider.removeListener?.("chainChanged", boundProviderHandlers.chainChanged);
+    boundProvider.removeListener?.("disconnect", boundProviderHandlers.disconnect);
     boundProvider = undefined;
     boundProviderHandlers = undefined;
   }
@@ -531,9 +571,9 @@
 
     boundProvider = currentProvider;
     boundProviderHandlers = { accountsChanged, chainChanged, disconnect };
-    currentProvider.on("accountsChanged", accountsChanged);
-    currentProvider.on("chainChanged", chainChanged);
-    currentProvider.on("disconnect", disconnect);
+    currentProvider.on?.("accountsChanged", accountsChanged);
+    currentProvider.on?.("chainChanged", chainChanged);
+    currentProvider.on?.("disconnect", disconnect);
   }
 
   // ── session deployment & rendering helpers ───────────────────────────────────
@@ -552,7 +592,7 @@
     activeContractAddress = CONTRACT_ADDRESS;
     try {
       const stored = sessionStorage.getItem(sessionDeploymentKey(targetChainId));
-      if (stored && isAddress(stored)) activeContractAddress = getAddress(stored);
+      if (stored && isAddress(stored)) activeContractAddress = getAddress(stored) as Address;
     } catch {
       // Storage can be unavailable in privacy-restricted contexts; use the build-time address.
     }
@@ -591,7 +631,7 @@
     const chainOnly = formatEvmV1(destChainId);
     const counterpart = topology === "modular" ? bridgeAddress : requireContractAddress();
     if (!counterpart) throw new Error("No bridge module was discovered for this modular core.");
-    const [gateway] = await client.readContract({
+    const [gateway] = await readContractCall(client, {
       address: counterpart,
       abi: topology === "modular" ? bridgeModuleAbi : tokenAbi,
       functionName: "getLink",
@@ -603,13 +643,13 @@
     let destinationChain: string;
     let destinationAdapter: string;
     try {
-      destinationChain = await client.readContract({
+      destinationChain = await readContractCall(client, {
         address: gateway,
         abi: axelarAdapterAbi,
         functionName: "getAxelarChain",
         args: [chainOnly],
       });
-      const remoteGateway = await client.readContract({
+      const remoteGateway = await readContractCall(client, {
         address: gateway,
         abi: axelarAdapterAbi,
         functionName: "getRemoteGateway",
@@ -635,19 +675,16 @@
     return { adapter: gateway, destinationChain, destinationAdapter, payload };
   }
 
-  function submitGasPayment(payment: GasPayment, gasEth: string): Promise<Hash> {
+  async function submitGasPayment(payment: GasPayment, gasEth: string): Promise<Hash> {
     const { client, sender } = assertWriteReady();
     const value = parseEther(gasEth || "0.0005");
     if (value <= 0n) throw new Error("Gas amount must be a positive native-token value.");
-    return client.writeContract({
-      address: GAS_SERVICE_ADDRESS,
-      abi: axelarGasServiceAbi,
-      functionName: "payNativeGasForContractCall",
-      args: [payment.adapter, payment.destinationChain, payment.destinationAdapter, payment.payload, sender],
-      account: sender,
-      chain: getSupportedChain(chainId),
-      value,
-    });
+    const c = new Contract(GAS_SERVICE_ADDRESS, axelarGasServiceAbi as never, client);
+    const pay = c.getFunction("payNativeGasForContractCall") as (...a: unknown[]) => Promise<{ hash: string }>;
+    return (await pay(
+      payment.adapter, payment.destinationChain, payment.destinationAdapter, payment.payload, sender,
+      { value },
+    )).hash as Hash;
   }
 
   async function writeCall(
@@ -659,7 +696,7 @@
     const { client, sender } = assertWriteReady();
     const chain = getSupportedChain(chainId);
     if (!chain) throw new Error(`Unsupported chain ${chainId}.`);
-    const context = createDirectContext({ walletClient: client, account: sender, chain });
+    const context = createDirectContext({ signer: client, chainId: chain?.id ?? 0 });
     // Cast the whole params object: viem's generic inference can't resolve
     // per-field `never` casts, and the dashboard handles ABIs as opaque blobs.
     const data = encodeFunctionData({ abi, functionName, args } as never);
@@ -681,8 +718,8 @@
 
   async function waitForTransaction(hash: Hash, client = readClient): Promise<void> {
     if (!client) return;
-    const receipt = await client.waitForTransactionReceipt({ hash });
-    if (receipt.status === "reverted") throw new Error("The transaction was reverted.");
+    const receipt = (await client.waitForTransaction(hash)) as { status: number } | null;
+    if (receipt && receipt.status !== 1) throw new Error("The transaction was reverted.");
   }
 
   async function runTransaction(
@@ -740,7 +777,7 @@
     }
     try {
       const salt = saltFromText(saltText);
-      const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, getAddress(ownerValue), name, symbol, wethForChain(chainId ?? 1));
+      const initCode = buildInitCode(TOKEN_CREATION_BYTECODE, getAddress(ownerValue) as Address, name, symbol, wethForChain(chainId ?? 1));
       deployPredicted = `Predicted address: ${predictCreateXAddress(initCode, salt)}`;
     } catch (error) {
       deployPredicted = getErrorMessage(error);
@@ -760,7 +797,7 @@
     const client = readClient;
     if (!client) return render("Connect to a network to verify this owner address.");
     try {
-      const status = await classifyOwnerAddress(client, getAddress(value));
+      const status = await classifyOwnerAddress(client, getAddress(value) as Address);
       if (status.kind === "zero") return render("The zero address cannot own anything.", "error");
       if (status.kind === "eoa") return render("EOA — signs with a private key.");
       if (status.kind === "safe") {
@@ -791,7 +828,7 @@
     const parts = value.split(/[\s,]+/).filter(Boolean);
     if (parts.length === 0) throw new Error("Enter at least one Safe owner address.");
     const owners = parts.map((part, index) => parseAddress(part, `Safe owner ${index + 1}`));
-    return [...new Set(owners.map((a) => a.toLowerCase() as Address))].map((a) => getAddress(a));
+    return [...new Set(owners.map((a) => a.toLowerCase() as Address))].map((a) => getAddress(a) as Address);
   }
 
   function validatedSafeInputs(): { owners: Address[]; threshold: number; saltNonce: bigint; addresses: SafeDeploymentAddresses } {
@@ -808,7 +845,7 @@
   async function fetchProxyCreationCode(addresses: SafeDeploymentAddresses): Promise<Hex> {
     const client = readClient;
     if (!client) throw new Error("Connect to a network before creating a Safe.");
-    return (await client.readContract({
+    return (await readContractCall(client, {
       address: addresses.proxyFactory,
       abi: [{ name: "proxyCreationCode", type: "function", stateMutability: "pure", inputs: [], outputs: [{ type: "bytes" }] }] as const,
       functionName: "proxyCreationCode",
@@ -836,14 +873,12 @@
       initializer,
       saltNonce,
     );
-    const hash = await walletClient.sendTransaction({
-      account,
-      chain: chainId !== undefined ? getSupportedChain(chainId) : undefined,
+    const hash = (await walletClient.sendTransaction({
       to: addresses.proxyFactory,
       data: callData,
-    });
+    })).hash as Hash;
     setStatus(`Safe creation submitted: ${shortenAddress(hash, 10)}`, "info");
-    await readClient?.waitForTransactionReceipt({ hash });
+    await readClient?.waitForTransaction(hash);
     deployForm.owner = predicted;
     safePredicted = `Safe deployed at ${predicted} — set as owner.`;
     setStatus(`Safe created at ${predicted} and set as the deployment owner.`, "success");
@@ -916,7 +951,7 @@
     createXAvailable = undefined;
     if (client) {
       try {
-        const code = await client.getCode({ address: CREATEX_ADDRESS });
+        const code = await client.getCode(CREATEX_ADDRESS);
         createXAvailable = Boolean(code && code !== "0x");
       } catch {
         createXAvailable = undefined;
@@ -1087,7 +1122,7 @@
       const client = createReadClient(chain.id);
       if (!client) return undefined;
       try {
-        return { chain, balance: await client.getBalance({ address: sender }) };
+        return { chain, balance: await client.getBalance(sender) };
       } catch {
         return undefined;
       }
@@ -1143,13 +1178,11 @@
           if (data.from && !sameAddress(data.from, sender)) {
             throw new Error("Relay returned a transaction for a different wallet.");
           }
-          const hash = await walletClient.sendTransaction({
-            account: sender,
-            chain: stepChain,
+          const hash = (await walletClient.sendTransaction({
             to: parseAddress(data.to, "Relay transaction target"),
             data: parseBytes(data.data ?? "0x", "Relay transaction data"),
             value: BigInt(data.value ?? "0"),
-          });
+          })).hash as Hash;
           setStatus(`Relay gas swap submitted: ${shortenAddress(hash, 10)}`, "info");
           addActivity(`Relay gas swap submitted (${shortenAddress(hash, 10)})`, "info");
           await waitForTransaction(hash, readClient);
@@ -1158,7 +1191,7 @@
 
       const started = Date.now();
       while (Date.now() - started < RELAY_WAIT_MS) {
-        const balance = await targetClient.getBalance({ address: sender });
+        const balance = await targetClient.getBalance(sender);
         if (balance >= targetBalanceRequired) return;
         setStatus(`Waiting for Relay to deliver target gas (${formatUnits(balance, 18)} ETH received).`, "info");
         await new Promise((resolve) => window.setTimeout(resolve, RELAY_POLL_MS));
@@ -1176,11 +1209,11 @@
     const targetClient = createReadClient(targetChainId);
     if (!targetClient) throw new Error("The target network has no readable RPC client.");
 
-    const gasEstimate = await targetClient.estimateGas({ account: sender, to: deploymentCall.to, data: deploymentCall.data });
-    const gasPrice = await targetClient.getGasPrice();
+    const gasEstimate = await targetClient.estimateGas({ from: sender, to: deploymentCall.to as string, data: deploymentCall.data });
+    const gasPrice = (await targetClient.getFeeData()).gasPrice ?? 0n;
     const estimatedCost = gasEstimate * gasPrice;
     const requiredBalance = estimatedCost + estimatedCost / 5n + GAS_BUFFER_WEI;
-    const balance = await targetClient.getBalance({ address: sender });
+    const balance = await targetClient.getBalance(sender);
     if (balance >= requiredBalance) return;
 
     const shortfall = requiredBalance - balance;
@@ -1205,41 +1238,39 @@
     const proxyInit: Hex = concat([
       PRIMED_FORWARDER_CREATION_BYTECODE,
       encodeAbiParameters([{ type: "address" }], [account]),
-    ]);
+    ]) as Hex;
 
     // 1. The primed forwarder: vanilla CREATE2 with constant initcode (per deployer), so
     // the user-facing address is identical on every chain.
     let proxyAddress: Address | undefined;
     if (createXAvailable) {
       proxyAddress = predictCreateXAddress(proxyInit, proxySalt);
-      const existing = await client.getCode({ address: proxyAddress });
+      const existing = await client.getCode(proxyAddress);
       if (!existing || existing === "0x") {
         const call: DeploymentCall = {
           to: CREATEX_ADDRESS,
           data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [proxySalt, proxyInit] }),
         };
         await ensureDeploymentGas(targetChain.id, call);
-        const hash = await walletClient.writeContract({
-          address: CREATEX_ADDRESS, abi: createXAbi, functionName: "deployCreate2",
-          args: [proxySalt, proxyInit], account, chain: targetChain,
-        });
+        const hash = (await new Contract(CREATEX_ADDRESS, createXAbi as never, walletClient)
+          .deployCreate2(proxySalt, proxyInit)).hash as Hash;
         setStatus(`${label} proxy submitted: ${shortenAddress(hash, 10)}`, "info");
         await waitForTransaction(hash, client);
       }
     } else {
       const call: DeploymentCall = { data: proxyInit };
       await ensureDeploymentGas(targetChain.id, call);
-      const hash = await walletClient.sendTransaction({ account, data: proxyInit, chain: targetChain });
+      const hash = (await walletClient.sendTransaction({ data: proxyInit })).hash as Hash;
       setStatus(`${label} proxy submitted: ${shortenAddress(hash, 10)}`, "info");
-      const receipt = await client.waitForTransactionReceipt({ hash });
-      if (receipt.status === "reverted") throw new Error(`The ${label} proxy deployment was reverted.`);
-      if (!receipt.contractAddress) throw new Error(`The ${label} proxy receipt had no contract address.`);
-      proxyAddress = receipt.contractAddress;
+      const receipt = (await client.waitForTransaction(hash)) as { status: number; contractAddress: string | null } | null;
+      if (receipt && receipt.status !== 1) throw new Error(`The ${label} proxy deployment was reverted.`);
+      if (!receipt?.contractAddress) throw new Error(`The ${label} proxy receipt had no contract address.`);
+      proxyAddress = receipt.contractAddress as Address;
     }
 
     // 2. Prime: the proxy CREATEs the implementation itself with the chain-specific
     // (WETH) and user (owner/authority, brand) configuration.
-    const primed = await client.readContract({
+    const primed = await readContractCall(client, {
       address: proxyAddress, abi: primedForwarderAbi, functionName: "primed",
     }).catch(() => false);
     if (primed) throw new Error(`A ${label} is already deployed at ${proxyAddress}.`);
@@ -1251,14 +1282,12 @@
     if (!walletClient || !account || chainId !== targetChain.id) {
       throw new Error("The wallet changed networks while funding deployment gas.");
     }
-    const hash = await walletClient.writeContract({
-      address: proxyAddress, abi: primedForwarderAbi, functionName: "prime",
-      args: [creationCode, config], account, chain: targetChain,
-    });
+    const hash = (await new Contract(proxyAddress, primedForwarderAbi as never, walletClient)
+      .prime(creationCode, config)).hash as Hash;
     setStatus(`${label} priming submitted: ${shortenAddress(hash, 10)}`, "info");
-    const receipt = await client.waitForTransactionReceipt({ hash });
-    if (receipt.status === "reverted") throw new Error(`The ${label} priming was reverted.`);
-    const code = await client.getCode({ address: proxyAddress });
+    const receipt = (await client.waitForTransaction(hash)) as { status: number } | null;
+    if (receipt && receipt.status !== 1) throw new Error(`The ${label} priming was reverted.`);
+    const code = await client.getCode(proxyAddress);
     if (!code || code === "0x") throw new Error("The primed proxy has no code.");
     return { address: proxyAddress, hash };
   }
@@ -1282,33 +1311,27 @@
     let authority: Address | undefined;
     if (createXAvailable) {
       authority = predictCreateXAddress(authorityInit, AUTHORITY_SALT);
-      const existing = await client.getCode({ address: authority });
+      const existing = await client.getCode(authority);
       if (!existing || existing === "0x") {
         const call: DeploymentCall = {
           to: CREATEX_ADDRESS,
           data: encodeFunctionData({ abi: createXAbi, functionName: "deployCreate2", args: [AUTHORITY_SALT, authorityInit] }),
         };
         await ensureDeploymentGas(targetChain.id, call);
-        const hash = await walletClient.writeContract({
-          address: CREATEX_ADDRESS,
-          abi: createXAbi,
-          functionName: "deployCreate2",
-          args: [AUTHORITY_SALT, authorityInit],
-          account,
-          chain: targetChain,
-        });
+        const hash = (await new Contract(CREATEX_ADDRESS, createXAbi as never, walletClient)
+          .deployCreate2(AUTHORITY_SALT, authorityInit)).hash as Hash;
         setStatus(`Authority module submitted: ${shortenAddress(hash, 10)}`, "info");
         await waitForTransaction(hash, client);
       }
     } else {
       const call: DeploymentCall = { data: authorityInit };
       await ensureDeploymentGas(targetChain.id, call);
-      const hash = await walletClient.sendTransaction({ account, data: authorityInit, chain: targetChain });
+      const hash = (await walletClient.sendTransaction({ data: authorityInit })).hash as Hash;
       setStatus(`Authority module submitted: ${shortenAddress(hash, 10)})`, "info");
-      const receipt = await client.waitForTransactionReceipt({ hash });
-      if (receipt.status === "reverted") throw new Error("The authority deployment was reverted.");
-      if (!receipt.contractAddress) throw new Error("The authority receipt had no contract address.");
-      authority = receipt.contractAddress;
+      const receipt = (await client.waitForTransaction(hash)) as { status: number; contractAddress: string | null } | null;
+      if (receipt && receipt.status !== 1) throw new Error("The authority deployment was reverted.");
+      if (!receipt?.contractAddress) throw new Error("The authority receipt had no contract address.");
+      authority = receipt.contractAddress as Address;
     }
 
     const config = encodeAbiParameters(
@@ -1360,7 +1383,7 @@
       }
       const rpcUrl = getRpcUrl(targetChain.id);
       if (!rpcUrl) throw new Error("Fully-private deployment needs a configured RPC URL for this network.");
-      const deployerKey = generatePrivateKey();
+      const deployerKey = Wallet.createRandom().privateKey as Hex;
       const weth = perChain ? wethForChain(targetChain.id) : zeroAddress;
       const batch = await buildPrivateDeployBatch({
         name,
@@ -1378,7 +1401,7 @@
         batch,
         rpcUrl,
         publicClient: readClient,
-        walletClient,
+        provider: provider!,
         account,
         feeTokenAddress: wethForChain(targetChain.id),
         onStage: (stage: string, phase: string) => setStatus(`RAILGUN ${stage}: ${phase}`, "info"),
@@ -1404,8 +1427,7 @@
       if (!rpcUrl) throw new Error("Private deployment needs a configured RPC URL for this network.");
       const funding = await resolveRailgunFunding(targetChain, {
         rpcUrl,
-        publicClient: readClient,
-        walletClient,
+        provider: provider!,
         account,
         feeTokenAddress: wethForChain(targetChain.id),
         onStatus: (message) => setStatus(`RAILGUN: ${message}`, "info"),
@@ -1508,27 +1530,20 @@
       // Forwarded proxies emit events from the implementation, not the user-facing
       // address: read implementation() and query logs there too.
       const eventSources = [core];
-      const impl = await client
-        .readContract({ address: core, abi: primedForwarderAbi, functionName: "implementation" })
+      const impl = await readContractCall(client, { address: core, abi: primedForwarderAbi, functionName: "implementation" })
         .catch(() => undefined);
       if (impl && impl !== zeroAddress && !sameAddress(impl, core)) eventSources.push(impl);
-      const logs = await client.getLogs({
+      const moduleRegisteredIface = new Interface(["event ModuleRegistered(address indexed module, uint256 capabilities)"]);
+      const logs = (await client.getLogs({
         address: eventSources,
-        event: {
-          type: "event",
-          name: "ModuleRegistered",
-          inputs: [
-            { name: "module", type: "address", indexed: true },
-            { name: "capabilities", type: "uint256", indexed: false },
-          ],
-        } as const,
+        topics: [moduleRegisteredIface.getEvent("ModuleRegistered")!.topicHash],
         fromBlock: 0n,
-      });
+      })) as { topics: string[]; data: string }[];
       for (const log of logs) {
-        const module = log.args.module;
+        const module = moduleRegisteredIface.parseLog(log)?.args.module as Address | undefined;
         if (!module) continue;
         try {
-          const capabilities = await client.readContract({
+          const capabilities = await readContractCall(client, {
             address: core,
             abi: modularCoreAbi,
             functionName: "moduleCapabilities",
@@ -1566,14 +1581,14 @@
     const client = readClient;
     const address = activeContractAddress;
     const results = await Promise.allSettled([
-      client.readContract({ address, abi: tokenAbi, functionName: "name" }),
-      client.readContract({ address, abi: tokenAbi, functionName: "symbol" }),
-      client.readContract({ address, abi: tokenAbi, functionName: "decimals" }),
-      client.readContract({ address, abi: tokenAbi, functionName: "totalSupply" }),
-      client.readContract({ address, abi: tokenAbi, functionName: "owner" }),
-      client.readContract({ address, abi: modularCoreAbi, functionName: "authority" }),
+      readContractCall(client, { address, abi: tokenAbi, functionName: "name" }),
+      readContractCall(client, { address, abi: tokenAbi, functionName: "symbol" }),
+      readContractCall(client, { address, abi: tokenAbi, functionName: "decimals" }),
+      readContractCall(client, { address, abi: tokenAbi, functionName: "totalSupply" }),
+      readContractCall(client, { address, abi: tokenAbi, functionName: "owner" }),
+      readContractCall(client, { address, abi: modularCoreAbi, functionName: "authority" }),
       account
-        ? client.readContract({ address, abi: tokenAbi, functionName: "balanceOf", args: [account] })
+        ? readContractCall(client, { address, abi: tokenAbi, functionName: "balanceOf", args: [account] })
         : Promise.resolve(undefined),
     ]);
 
@@ -1605,10 +1620,10 @@
 
     if (chainAuthority) {
       const modularResults = await Promise.allSettled([
-        client.readContract({ address, abi: modularCoreAbi, functionName: "moduleSetFinalized" }),
-        client.readContract({ address: chainAuthority, abi: authorityAbi, functionName: "ownerOf", args: [address] }),
+        readContractCall(client, { address, abi: modularCoreAbi, functionName: "moduleSetFinalized" }),
+        readContractCall(client, { address: chainAuthority, abi: authorityAbi, functionName: "ownerOf", args: [address] }),
         account
-          ? client.readContract({
+          ? readContractCall(client, {
               address: chainAuthority,
               abi: authorityAbi,
               functionName: "isAuthorized",
@@ -1616,7 +1631,7 @@
             })
           : Promise.resolve(false),
         discoverBridge(client, address),
-        client.readContract({ address: chainAuthority, abi: authorityAbi, functionName: "isNullAuthority" }),
+        readContractCall(client, { address: chainAuthority, abi: authorityAbi, functionName: "isNullAuthority" }),
       ]);
       if (generation !== refreshGeneration) return;
       const modularValueAt = <T,>(index: number): T | undefined => {
@@ -1817,7 +1832,7 @@
     try {
       const client = getConfiguredClient();
       const address = parseAddress(balanceForm.account.trim(), "Account");
-      const value = await client.readContract({ address: requireContractAddress(), abi: tokenAbi, functionName: "balanceOf", args: [address] });
+      const value = await readContractCall(client, { address: requireContractAddress(), abi: tokenAbi, functionName: "balanceOf", args: [address] });
       balanceResult = `${formatTokenAmount(value)} ${tokenSymbol} (${value.toString()} base units)`;
     } catch (error) {
       balanceResult = getErrorMessage(error);
@@ -1830,7 +1845,7 @@
       const client = getConfiguredClient();
       const owner = parseAddress(allowanceForm.owner.trim(), "Token owner");
       const spender = parseAddress(allowanceForm.spender.trim(), "Spender");
-      const value = await client.readContract({ address: requireContractAddress(), abi: tokenAbi, functionName: "allowance", args: [owner, spender] });
+      const value = await readContractCall(client, { address: requireContractAddress(), abi: tokenAbi, functionName: "allowance", args: [owner, spender] });
       allowanceResult = `${formatTokenAmount(value)} ${tokenSymbol} (${value.toString()} base units)`;
     } catch (error) {
       allowanceResult = getErrorMessage(error);
@@ -1842,7 +1857,7 @@
     try {
       const client = getConfiguredClient();
       const chain = parseBytes(linkForm.chain.trim(), "Chain identifier");
-      const [gateway, counterpart] = await client.readContract({ address: requireContractAddress(), abi: tokenAbi, functionName: "getLink", args: [chain] });
+      const [gateway, counterpart] = await readContractCall(client, { address: requireContractAddress(), abi: tokenAbi, functionName: "getLink", args: [chain] });
       linkResult = { gateway: String(gateway), counterpart: String(counterpart) };
       linkError = "";
     } catch (error) {

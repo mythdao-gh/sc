@@ -1,15 +1,13 @@
-import {
-  createWalletClient,
-  custom,
-  http,
-  type Account,
-  type Address,
-  type Chain,
-  type EIP1193Provider,
-  type PublicClient,
-  type WalletClient,
-} from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { JsonRpcProvider, Wallet, type HDNodeWallet, type Signer } from "ethers";
+import type { Address, Hex, ReadProvider } from "@gkgo/contract-api";
+import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
+
+/** Minimal chain handle (id is all the privacy flow needs). */
+export interface Chain {
+  id: number;
+  name?: string;
+}
+type PublicClient = ReadProvider & { getBalance?(address: string): Promise<bigint> };
 import { runPrivateDeploy } from "@gkgo/contract-api/railgun";
 import type { FundingSource } from "@gkgo/contract-api/railgun";
 import type { ContractCall } from "@gkgo/contract-api";
@@ -22,8 +20,12 @@ export function isPrivacySupported(chainId: number | undefined): boolean {
 
 export interface EphemeralWallet {
   address: Address;
-  account: Account;
-  walletClient: WalletClient;
+  /** Self-signing ethers wallet (an ephemeral EOA signs locally by construction). */
+  wallet: Wallet | HDNodeWallet;
+  /** Back-compat shim: sendTransaction({to,data,value}) from the ephemeral key. */
+  walletClient: {
+    sendTransaction(tx: { to: Address; data: Hex; value?: bigint }): Promise<Hex>;
+  };
 }
 
 /** A freshly generated, never-before-used deployer identity. */
@@ -31,31 +33,15 @@ export function createEphemeralWallet(
   chain: Chain,
   transport: EIP1193Provider | string,
 ): EphemeralWallet {
-  const key = generatePrivateKey();
-  const account = privateKeyToAccount(key);
-  const base = createWalletClient({
-    account,
-    chain,
-    transport: typeof transport === "string" ? http(transport) : custom(transport),
-  });
-  // The dashboard's flows pass `account` as an ADDRESS (the global signer
-  // identity), which viem treats as a JSON-RPC account — the node cannot sign
-  // for the ephemeral key. A Proxy pins signing to the local account
-  // regardless of the account argument a caller passes.
-  const walletClient = new Proxy(base, {
-    get(target, prop, receiver) {
-      if (prop === "sendTransaction") {
-        return (args: Record<string, unknown>) =>
-          target.sendTransaction({ ...args, account } as never);
-      }
-      if (prop === "writeContract") {
-        return (args: Record<string, unknown>) =>
-          target.writeContract({ ...args, account } as never);
-      }
-      return Reflect.get(target, prop, receiver);
+  const provider = typeof transport === "string" ? new JsonRpcProvider(transport, chain.id) : null;
+  const wallet = Wallet.createRandom(provider);
+  return {
+    address: wallet.address as Address,
+    wallet,
+    walletClient: {
+      sendTransaction: async (tx) => (await wallet.sendTransaction(tx)).hash as Hex,
     },
-  });
-  return { address: account.address, account, walletClient };
+  };
 }
 
 export interface PrivateDeploymentOpts {
@@ -95,19 +81,17 @@ export async function deployPrivately(
     // Sweep leftover gas back into the shielded balance (keep a reserve for
     // the sweep transaction's own gas).
     const reserve = 1_000_000_000_000_000n; // 0.001 native
-    const balance = await publicClient.getBalance({ address: ephemeral.address }).catch(() => 0n);
+    const balance = await (publicClient.getBalance?.(ephemeral.address) ?? Promise.resolve(0n)).catch(() => 0n);
     const amount = balance - reserve;
     if (amount > 0n) {
       try {
         const shieldTx = await funding.buildNativeShield(amount, ephemeral.address);
         const hash = await ephemeral.walletClient.sendTransaction({
-          account: ephemeral.account,
-          chain,
           to: shieldTx.to,
           data: shieldTx.data,
           value: shieldTx.value,
         });
-        await publicClient.waitForTransactionReceipt({ hash }).catch(() => undefined);
+        await publicClient.waitForTransaction(hash).catch(() => undefined);
         onStage("sweep", "confirmed");
       } catch {
         onStage("sweep", "skipped");
@@ -133,8 +117,8 @@ declare global {
 
 export interface RailgunFundingDeps {
   rpcUrl: string;
-  publicClient: PublicClient;
-  walletClient: WalletClient;
+  /** The connected wallet's raw EIP-1193 provider (signs the derivation). */
+  provider: EIP1193Provider;
   account: Address;
   /** ERC-20 the broadcaster fee is paid in (the chain's wrapped base token). When
    *  absent, funding falls back to a self-signed submission (the visible-link caveat). */
@@ -178,6 +162,8 @@ declare global {
 
 export interface FullyPrivateOpts extends RailgunFundingDeps {
   chain: Chain;
+  /** Read provider for fee data (ethers Provider satisfies). */
+  publicClient: { getFeeData(): Promise<{ maxFeePerGas: bigint | null; maxPriorityFeePerGas: bigint | null }> };
   batch: { proxyAddress: Address; calls: ContractCall[] };
   /** ERC-20 the broadcaster fee is paid in (the chain's wrapped base token). */
   feeTokenAddress: Address;
@@ -218,18 +204,22 @@ export async function executeFullyPrivateBatch(opts: FullyPrivateOpts): Promise<
     sendWithPublicWallet: false,
     feeTokenDetails: { tokenAddress: opts.feeTokenAddress, feePerUnitGas },
   });
-  const fees = await opts.publicClient.estimateFeesPerGas();
+  const fees = await opts.publicClient.getFeeData();
   const feeAmount = await calculateBroadcasterFee({
     feeTokenAddress: opts.feeTokenAddress,
     feePerUnitGas,
     gasEstimate,
-    publicClient: opts.publicClient,
+    publicClient: {
+      getFeeData: async () => ({ ...fees, gasPrice: null }),
+      waitForTransaction: async () => null,
+      getBalance: async () => 0n,
+    },
   });
   const selection = {
     client: createWakuBroadcasterClient({
       chainId: opts.chain.id,
       broadcaster,
-      overallBatchMinGasPrice: fees.maxFeePerGas,
+      overallBatchMinGasPrice: fees.maxFeePerGas ?? 0n,
     }),
     fee: {
       tokenAddress: opts.feeTokenAddress,

@@ -1,5 +1,6 @@
-import type { Address, PublicClient } from "viem";
-import { concatHex, encodeFunctionData, keccak256, pad, toHex, type Hex } from "viem";
+import type { Address, Hex, ReadProvider } from "@gkgo/contract-api";
+import { concat as concatHex, keccak256, zeroPadValue, toBeHex } from "ethers";
+import { Interface } from "ethers";
 import {
   getSafeSingletonDeployment,
   getProxyFactoryDeployment,
@@ -76,107 +77,68 @@ export function safeOverridesFromSearch(search: string): { safefactory?: string;
  * - "contract": code but not a Safe (reject unless the deployer insists it can own).
  * - "zero": the zero address — never valid.
  */
+/** Narrow read surface for classification (ethers Provider satisfies it). */
+export interface SafeReadClient {
+  getCode(address: string): Promise<string>;
+  call(tx: { to: string; data: string }): Promise<string>;
+}
+
+const OWNERS_IFACE = new Interface(["function getOwners() view returns (address[])"]);
+const THRESHOLD_IFACE = new Interface(["function getThreshold() view returns (uint256)"]);
+
 export async function classifyOwnerAddress(
-  client: PublicClient,
+  client: SafeReadClient,
   address: Address,
 ): Promise<{ kind: "eoa" | "safe" | "contract" | "zero"; owners?: Address[]; threshold?: bigint }> {
   if (/^0x0{40}$/i.test(address)) return { kind: "zero" };
-  const code = await client.getCode({ address });
+  const code = await client.getCode(address);
   if (!code || code === "0x") return { kind: "eoa" };
   try {
-    const owners = await client.readContract({
-      address,
-      abi: [
-        {
-          name: "getOwners",
-          type: "function",
-          stateMutability: "view",
-          inputs: [],
-          outputs: [{ type: "address[]" }],
-        },
-      ] as const,
-      functionName: "getOwners",
-    });
-    const threshold = await client.readContract({
-      address,
-      abi: [
-        {
-          name: "getThreshold",
-          type: "function",
-          stateMutability: "view",
-          inputs: [],
-          outputs: [{ type: "uint256" }],
-        },
-      ] as const,
-      functionName: "getThreshold",
-    });
-    return { kind: "safe", owners: owners as Address[], threshold };
+    const owners = OWNERS_IFACE.decodeFunctionResult(
+      "getOwners",
+      await client.call({ to: address, data: OWNERS_IFACE.encodeFunctionData("getOwners") }),
+    )[0] as Address[];
+    const threshold = THRESHOLD_IFACE.decodeFunctionResult(
+      "getThreshold",
+      await client.call({ to: address, data: THRESHOLD_IFACE.encodeFunctionData("getThreshold") }),
+    )[0] as bigint;
+    return { kind: "safe", owners, threshold };
   } catch {
     return { kind: "contract" };
   }
 }
+
+const SAFE_SETUP_IFACE = new Interface([
+  "function setup(address[] owners, uint256 threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)",
+]);
 
 /** Safe.setup(owners, threshold, to, data, fallbackHandler, paymentToken, payment, paymentReceiver). */
 export function buildSafeSetupInitializer(
   owners: Address[],
   threshold: number,
   fallbackHandler: Address,
-): Hex {  return encodeFunctionData({
-    abi: SAFE_SETUP_ABI,
-    functionName: "setup",
-    args: [
-      owners,
-      BigInt(threshold),
-      "0x0000000000000000000000000000000000000000" as Address, // to — no setup module
-      "0x" as Hex, // data
-      fallbackHandler,
-      "0x0000000000000000000000000000000000000000" as Address, // paymentToken
-      0n, // payment
-      "0x0000000000000000000000000000000000000000" as Address, // paymentReceiver
-    ],
-  });
+): Hex {
+  return SAFE_SETUP_IFACE.encodeFunctionData("setup", [
+    owners,
+    BigInt(threshold),
+    "0x0000000000000000000000000000000000000000", // to — no setup module
+    "0x", // data
+    fallbackHandler,
+    "0x0000000000000000000000000000000000000000", // paymentToken
+    0n, // payment
+    "0x0000000000000000000000000000000000000000", // paymentReceiver
+  ]) as Hex;
 }
 
-const SAFE_SETUP_ABI = [
-  {
-    name: "setup",
-    type: "function",
-    stateMutability: "nonpayable",
-    inputs: [
-      { name: "_owners", type: "address[]" },
-      { name: "_threshold", type: "uint256" },
-      { name: "to", type: "address" },
-      { name: "data", type: "bytes" },
-      { name: "fallbackHandler", type: "address" },
-      { name: "paymentToken", type: "address" },
-      { name: "payment", type: "uint256" },
-      { name: "paymentReceiver", type: "address" },
-    ],
-    outputs: [],
-  },
-] as const;
 
-const CREATE_PROXY_WITH_NONCE_ABI = [
-  {
-    name: "createProxyWithNonce",
-    type: "function",
-    stateMutability: "nonpayable",
-    inputs: [
-      { name: "_singleton", type: "address" },
-      { name: "initializer", type: "bytes" },
-      { name: "saltNonce", type: "uint256" },
-    ],
-    outputs: [{ name: "proxy", type: "address" }],
-  },
-] as const;
+/** Calldata for SafeProxyFactory.createProxyWithNonce — the panel's "create Safe" transaction. */
+const CREATE_PROXY_IFACE = new Interface([
+  "function createProxyWithNonce(address _singleton, bytes initializer, uint256 saltNonce) returns (address proxy)",
+]);
 
 /** Calldata for SafeProxyFactory.createProxyWithNonce — the panel's "create Safe" transaction. */
 export function buildCreateSafeCalldata(singleton: Address, initializer: Hex, saltNonce: bigint): Hex {
-  return encodeFunctionData({
-    abi: CREATE_PROXY_WITH_NONCE_ABI,
-    functionName: "createProxyWithNonce",
-    args: [singleton, initializer, saltNonce],
-  });
+  return CREATE_PROXY_IFACE.encodeFunctionData("createProxyWithNonce", [singleton, initializer, saltNonce]) as Hex;
 }
 
 /**
@@ -194,12 +156,12 @@ export function predictSafeAddress(
 ): Address {
   // SafeProxyFactory 1.4.1: salt = keccak256(abi.encodePacked(keccak256(initializer), saltNonce))
     const salt = keccak256(
-    concatHex([keccak256(initializer), toHex(saltNonce, { size: 32 })]),
+    concatHex([keccak256(initializer), toBeHex(saltNonce, 32)]),
   );
   // initCode = proxyCreationCode() ++ uint256(uint160(singleton))
     const initCode = concatHex([
       proxyCreationCode,
-      pad(singleton, { size: 32 }),
+      zeroPadValue(singleton, 32),
     ]);
     // keccak256(abi.encodePacked(bytes1(0xff), factory, salt, initCodeHash))
   const digest = keccak256(

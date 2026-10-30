@@ -1,15 +1,12 @@
-import {
-  concat,
-  encodeAbiParameters,
-  getCreate2Address,
-  getCreateAddress,
-  keccak256,
-  stringToBytes,
-  stringToHex,
-  zeroAddress,
-  type Address,
-  type Hex,
-} from "viem";
+import { AbiCoder, concat, getCreate2Address, getCreateAddress, keccak256, toUtf8Bytes, hexlify, ZeroAddress } from "ethers";
+import type { Address, Hex } from "@gkgo/contract-api";
+
+const coder = AbiCoder.defaultAbiCoder();
+const encodeAbiParameters = (types: readonly { type: string }[], values: unknown[]): Hex =>
+  coder.encode(types.map((t) => t.type), values) as Hex;
+const zeroAddress = ZeroAddress as Address;
+const stringToBytes = toUtf8Bytes;
+const stringToHex = (v: string): Hex => hexlify(toUtf8Bytes(v)) as Hex;
 
 /** CreateX is deployed at this address on all target networks. */
 export const CREATEX_ADDRESS: Address = "0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed";
@@ -26,7 +23,7 @@ export function saltFromText(value: string): Hex {
     // SAFETY: the regex above proves this is a 32-byte 0x-prefixed hex value.
     return trimmed as Hex;
   }
-  return keccak256(stringToBytes(trimmed));
+  return keccak256(stringToBytes(trimmed)) as Hex;
 }
 
 export const DEPLOY_SALT: Hex = saltFromText(DEFAULT_TOKEN_SALT);
@@ -62,7 +59,7 @@ export function buildInitCode(creationBytecode: Hex, owner: Address, name: strin
       [{ type: "address" }, { type: "string" }, { type: "string" }, { type: "address" }],
       [owner, name, symbol, weth],
     ),
-  ]);
+  ]) as Hex;
 }
 
 /** Canonical per-chain WETH (matches script/Deploy.s.sol ChainConfig). */
@@ -99,10 +96,10 @@ export function predictCreateXAddress(initCode: Hex, salt: Hex = DEPLOY_SALT): A
  */
 export function proxySaltFor(config: { salt: string; name: string; symbol: string }, prefix: string): Hex {
   if (config.salt !== DEFAULT_TOKEN_SALT) return saltFromText(config.salt);
-  return keccak256(stringToHex(`${prefix}:${config.name}:${config.symbol}`));
+  return keccak256(stringToHex(`${prefix}:${config.name}:${config.symbol}`)) as Hex;
 }
 
 /** The implementation a primed forwarder creates: CREATE(proxy, nonce 1). */
 export function primedImplementationAddress(proxy: Address): Address {
-  return getCreateAddress({ from: proxy, nonce: 1n });
+  return getCreateAddress({ from: proxy, nonce: 1n }) as Address;
 }

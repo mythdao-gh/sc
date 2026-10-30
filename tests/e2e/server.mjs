@@ -3,9 +3,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { createPublicClient, createWalletClient, encodeAbiParameters, encodeFunctionData, http } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
-import { anvil } from "viem/chains";
+import { AbiCoder, Interface, JsonRpcProvider, ParamType, Wallet } from "ethers";
+const encodeAbiParameters = (types, values) => AbiCoder.defaultAbiCoder().encode(types.map((t) => (typeof t === "string" ? t : ParamType.from(t))), values);
+const encodeFunctionData = (o) => {
+  const iface = new Interface(o.abi);
+  // resolve overloads by argument count (viem's implicit behavior)
+  const frags = iface.fragments.filter((f) => f.type === "function" && f.name === o.functionName);
+  const frag = frags.length === 1 ? frags[0] : frags.find((f) => f.inputs.length === (o.args ?? []).length);
+  if (!frag) throw new Error(`no overload of ${o.functionName} takes ${(o.args ?? []).length} args`);
+  return iface.encodeFunctionData(frag, o.args ?? []);
+};
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const rpcUrl = "http://127.0.0.1:8545";
@@ -139,9 +146,10 @@ async function deployModularProfile(walletClient, publicClient, account) {
 async function deployToken() {
   execFileSync("forge", ["build"], { cwd: root, stdio: "inherit" });
   const artifact = loadArtifact("Token");
-  const account = privateKeyToAccount(anvilPrivateKey);
-  const publicClient = createPublicClient({ chain: anvil, transport: http(rpcUrl) });
-  const walletClient = createWalletClient({ account, chain: anvil, transport: http(rpcUrl) });
+  const provider = new JsonRpcProvider(rpcUrl, 31337);
+  const account = new Wallet(anvilPrivateKey, provider);
+  const publicClient = provider;
+  const walletClient = account;
   const weth = await deployArtifact(walletClient, publicClient, loadArtifact("MockWETH"));
   // Primed forwarder, mirroring script/Deploy.s.sol.
   const proxyArtifact = loadArtifact("PrimedForwarder");

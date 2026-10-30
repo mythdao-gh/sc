@@ -1,5 +1,21 @@
-import { getAddress, isAddress, type Address, type Chain } from "viem";
-import { anvil, arbitrum, base, mainnet, optimism } from "viem/chains";
+import { getAddress, isAddress, ZeroAddress } from "ethers";
+import type { Address } from "@gkgo/contract-api";
+
+/** Minimal chain metadata (ethers has no chain registry; only id + default RPC
+ *  are consumed here). */
+interface ChainInfo {
+  id: number;
+  name: string;
+  rpcUrls: { default: { http: string[] } };
+  blockExplorers?: { default: { url: string } };
+  nativeCurrency?: { name: string; symbol: string; decimals: number };
+}
+const mainnet: ChainInfo = { id: 1, name: "Ethereum", rpcUrls: { default: { http: ["https://eth.llamarpc.com"] } } };
+const optimism: ChainInfo = { id: 10, name: "Optimism", rpcUrls: { default: { http: ["https://mainnet.optimism.io"] } } };
+const arbitrum: ChainInfo = { id: 42161, name: "Arbitrum", rpcUrls: { default: { http: ["https://arb1.arbitrum.io/rpc"] } } };
+const base: ChainInfo = { id: 8453, name: "Base", rpcUrls: { default: { http: ["https://mainnet.base.org"] } } };
+const anvil: ChainInfo = { id: 31337, name: "Anvil", rpcUrls: { default: { http: ["http://127.0.0.1:8545"] } } };
+type Chain = ChainInfo;
 
 const configuredAddress = (
   import.meta.env.VITE_TOKEN_ADDRESS ?? import.meta.env.VITE_CONTRACT_ADDRESS ?? ""
@@ -12,14 +28,14 @@ const configuredAddress = (
  */
 export const CONTRACT_ADDRESS: Address | undefined =
   isAddress(configuredAddress) && configuredAddress !== "0x0000000000000000000000000000000000000000"
-    ? getAddress(configuredAddress)
+    ? (getAddress(configuredAddress) as Address)
     : undefined;
 
 /** AxelarGasService is deployed at this address on every supported chain
  * (axelar-chains-config/info/mainnet.json); VITE_GAS_SERVICE_ADDRESS overrides it for tests. */
 const configuredGasService = (import.meta.env.VITE_GAS_SERVICE_ADDRESS ?? "").trim();
 export const GAS_SERVICE_ADDRESS: Address = isAddress(configuredGasService)
-  ? getAddress(configuredGasService)
+  ? (getAddress(configuredGasService) as Address)
   : "0x2d5d7d31F671F86C782533cc367F14109a082712";
 
 /** Relay's public quote API. Override for a local/mock relay in browser tests. */
@@ -34,7 +50,7 @@ export const RELAY_API_KEY = (import.meta.env.VITE_RELAY_API_KEY ?? "").trim();
  * constructor arguments make CONTRACT_ADDRESS identical on each one. */
 export const DEPLOYED_CHAINS = [mainnet, optimism, arbitrum, base] as const;
 const configurableChains = [...DEPLOYED_CHAINS, anvil];
-const chainById = new Map<number, Chain>(configurableChains.map((chain) => [chain.id, chain]));
+const chainById = new Map<number, ChainInfo>(configurableChains.map((chain) => [chain.id, chain]));
 
 function parsePositiveInteger(value: string | undefined): number | undefined {
   if (!value?.trim()) return undefined;
@@ -50,14 +66,14 @@ function parseChainIds(value: string | undefined): number[] {
 const configuredChainIds = parseChainIds(import.meta.env.VITE_CHAIN_IDS);
 const configuredChains = configuredChainIds
   .map((id) => chainById.get(id))
-  .filter((chain): chain is Chain => chain !== undefined);
+  .filter((chain): chain is ChainInfo => chain !== undefined);
 
 /**
  * By default, include every chain that the deploy script targets. VITE_CHAIN_IDS
  * can narrow that set (and can select the local Anvil chain for tests), but
  * cannot accidentally add an unknown network.
  */
-export const SUPPORTED_CHAINS: readonly Chain[] = configuredChains.length > 0 ? configuredChains : DEPLOYED_CHAINS;
+export const SUPPORTED_CHAINS: readonly ChainInfo[] = configuredChains.length > 0 ? configuredChains : DEPLOYED_CHAINS;
 
 const configuredDefaultChainId = parsePositiveInteger(
   import.meta.env.VITE_DEFAULT_CHAIN_ID ?? import.meta.env.VITE_CHAIN_ID,

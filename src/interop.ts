@@ -1,4 +1,5 @@
-import { concat, size, toHex, type Address, type Hex } from "viem";
+import { concat, dataLength, toBeHex } from "ethers";
+import type { Address, Hex } from "@gkgo/contract-api";
 
 /** Minimal big-endian encoding of a chain id, used as an ERC-7930 chain reference. */
 export function chainReference(chainId: number): Hex {
@@ -17,10 +18,10 @@ export function formatEvmV1(chainId: number, address?: Address): Hex {
   const ref = chainReference(chainId);
   const parts: Hex[] = [
     "0x00010000",
-    toHex(size(ref), { size: 1 }),
+    toBeHex(dataLength(ref), 1) as Hex,
     ref,
-    toHex(address ? 20 : 0, { size: 1 }),
+    toBeHex(address ? 20 : 0, 1) as Hex,
   ];
   if (address) parts.push(address);
-  return concat(parts);
+  return concat(parts) as Hex;
 }

@@ -1,4 +1,4 @@
-import type { EIP1193Provider } from "viem";
+import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
 
 declare global {
   interface Window {

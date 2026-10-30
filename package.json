@@ -24,8 +24,7 @@
     "@railgun-community/wallet": "^11.3.0",
     "@safe-global/safe-deployments": "^1.37.65",
     "level-js": "^6.1.0",
-    "localforage": "^1.10.0",
-    "viem": "^2.57.13"
+    "localforage": "^1.10.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.0",

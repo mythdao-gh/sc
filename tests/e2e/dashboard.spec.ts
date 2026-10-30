@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { toFunctionSelector } from "viem";
+import { FunctionFragment } from "ethers";
+const toFunctionSelector = (sig) => FunctionFragment.getSelector(typeof sig === "string" ? sig : `${sig.name}(${sig.inputs.map((i) => i.type).join(",")})`);
 
 const rpcUrl = "http://127.0.0.1:8545";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -459,17 +460,17 @@ test("fully-private deploy builds the Relay Adapt batch with a one-time deployer
   expect(batch.length).toBe(2);
   expect(batch[0].to).toBe("0xba5Ed099633D3B313e4D5F7bdc1305d3c28ba5Ed"); // CreateX
   expect(batch[1].to.toLowerCase()).toBe(proxyAddress.toLowerCase());
-  const { decodeFunctionData, keccak256, encodeAbiParameters, recoverMessageAddress } = await import("viem");
+  const { AbiCoder, Interface, keccak256, verifyMessage, getBytes } = await import("ethers");
   const { primedForwarderAbi } = await import("../../src/abi.ts");
-  const decoded = decodeFunctionData({ abi: primedForwarderAbi, data: batch[1].data as `0x${string}` });
-  const [creationCode, config, signature] = decoded.args as [`0x${string}`, `0x${string}`, `0x${string}`];
+  const decoded = new Interface(primedForwarderAbi as never).parseTransaction({ data: batch[1].data as `0x${string}` });
+  const [creationCode, config, signature] = decoded!.args as unknown as [`0x${string}`, `0x${string}`, `0x${string}`];
   const payloadHash = keccak256(
-    encodeAbiParameters(
-      [{ type: "address" }, { type: "bytes32" }, { type: "bytes32" }],
-      [proxyAddress as `0x${string}`, keccak256(creationCode), keccak256(config)],
+    AbiCoder.defaultAbiCoder().encode(
+      ["address", "bytes32", "bytes32"],
+      [proxyAddress, keccak256(creationCode), keccak256(config)],
     ),
   );
-  const deployer = await recoverMessageAddress({ message: { raw: payloadHash }, signature });
+  const deployer = verifyMessage(getBytes(payloadHash), signature);
   // The privacy property: the deployer key is fresh — not the connected wallet.
   expect(deployer.toLowerCase()).not.toBe(owner.toLowerCase());
 });

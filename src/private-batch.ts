@@ -1,14 +1,19 @@
-import {
-  concat,
-  encodeAbiParameters,
-  encodeFunctionData,
-  getCreateAddress,
-  keccak256,
-  type Address,
-  type Hex,
-  type PublicClient,
-} from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import { AbiCoder, concat, getBytes, getCreateAddress, Interface, keccak256, ParamType, Wallet } from "ethers";
+import type { Address, Hex, ReadProvider } from "@gkgo/contract-api";
+
+const coder = AbiCoder.defaultAbiCoder();
+const encodeAbiParameters = (types: readonly { type: string }[] | string[], values: unknown[]): Hex =>
+  coder.encode(types.map((t) => (typeof t === "string" ? t : ParamType.from(t))), values) as Hex;
+const encodeFunctionData = (opts: { abi: unknown; functionName: string; args?: unknown[] }): Hex => {
+  const iface = new Interface(opts.abi as never);
+  const frags = iface.fragments.filter(
+    (f): f is import("ethers").FunctionFragment => f.type === "function" && (f as import("ethers").FunctionFragment).name === opts.functionName,
+  );
+  const frag = frags.length === 1 ? frags[0] : frags.find((f) => f.inputs.length === (opts.args ?? []).length);
+  if (!frag) throw new Error(`no overload of ${opts.functionName} takes ${(opts.args ?? []).length} args`);
+  return iface.encodeFunctionData(frag, opts.args ?? []) as Hex;
+};
+
 import type { ContractCall } from "@gkgo/contract-api";
 import {
   AUTHORITY_SALT,
@@ -33,7 +38,7 @@ export interface PrivateBatchOpts {
   topology: "legacy" | "modular";
   /** The one-time deployer keypair (D) — signs the prime authorization. */
   deployerKey: Hex;
-  publicClient: PublicClient;
+  publicClient: ReadProvider & { getCode(address: string): Promise<string> };
 }
 
 export interface PrivateDeployBatch {
@@ -52,15 +57,15 @@ export interface PrivateDeployBatch {
  * key D never funds or submits a transaction.
  */
 export async function buildPrivateDeployBatch(opts: PrivateBatchOpts): Promise<PrivateDeployBatch> {
-  const deployerAccount = privateKeyToAccount(opts.deployerKey);
+  const deployerAccount = new Wallet(opts.deployerKey);
   const proxyInit: Hex = concat([
     PRIMED_FORWARDER_CREATION_BYTECODE,
     encodeAbiParameters([{ type: "address" }], [deployerAccount.address]),
-  ]);
+  ]) as Hex;
   const saltType = opts.topology === "modular" ? "modular-core" : "token";
   const proxySalt = proxySaltFor({ salt: opts.salt, name: opts.name, symbol: opts.symbol }, saltType);
   const proxyAddress = predictCreateXAddress(proxyInit, proxySalt);
-  const implAddress = getCreateAddress({ from: proxyAddress, nonce: 1n });
+  const implAddress = getCreateAddress({ from: proxyAddress, nonce: 1n }) as Address;
 
   const creationCode =
     opts.topology === "modular" ? MODULAR_CORE_CREATION_BYTECODE : TOKEN_CREATION_BYTECODE;
@@ -97,13 +102,13 @@ export async function buildPrivateDeployBatch(opts: PrivateBatchOpts): Promise<P
       [proxyAddress, keccak256(creationCode), keccak256(config)],
     ),
   );
-  const signature = await deployerAccount.signMessage({ message: { raw: payloadHash } });
+  const signature = (await deployerAccount.signMessage(getBytes(payloadHash))) as Hex;
 
   const calls: ContractCall[] = [];
   // The authority module is shared and constructorless; deploy it if missing.
   if (opts.topology === "modular") {
     const authority = predictCreateXAddress(OWNED_AUTHORITY_CREATION_BYTECODE, AUTHORITY_SALT);
-    const authorityCode = await opts.publicClient.getCode({ address: authority });
+    const authorityCode = await opts.publicClient.getCode(authority);
     if (!authorityCode || authorityCode === "0x") {
       calls.push({
         to: CREATEX_ADDRESS,
@@ -117,7 +122,7 @@ export async function buildPrivateDeployBatch(opts: PrivateBatchOpts): Promise<P
     }
   }
   // Idempotent: skip the proxy deploy when it already exists on this chain.
-  const existing = await opts.publicClient.getCode({ address: proxyAddress });
+  const existing = await opts.publicClient.getCode(proxyAddress);
   if (!existing || existing === "0x") {
     calls.push({
       to: CREATEX_ADDRESS,
