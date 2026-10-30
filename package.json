@@ -18,11 +18,14 @@
     "check:ui": "node node_modules/svelte-check/bin/svelte-check --tsconfig tsconfig.json"
   },
   "dependencies": {
+    "@gkgo/contract-api": "file:../contract-api",
+    "@railgun-community/engine": "^9.9.1",
+    "@railgun-community/shared-models": "^8.2.1",
+    "@railgun-community/wallet": "^11.3.0",
     "@safe-global/safe-deployments": "^1.37.65",
     "level-js": "^6.1.0",
     "localforage": "^1.10.0",
-    "viem": "^2.37.4",
-    "@gkgo/contract-api": "file:../contract-api"
+    "viem": "^2.57.13"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.0",

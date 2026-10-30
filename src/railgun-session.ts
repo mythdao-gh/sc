@@ -154,11 +154,11 @@ async function bootstrapRailgunFundingInner(opts: RailgunBootstrapOpts): Promise
   if (!engineStarted) {
     status("Starting the RAILGUN engine (first run downloads proving artifacts)…");
     const artifactStore = new wallet.ArtifactStore(
-      async (path) => (await localforage.getItem(`rg-artifact:${path}`)) as string | null,
-      async (_dir, path, item) => {
+      async (path: string) => (await localforage.getItem(`rg-artifact:${path}`)) as string | null,
+      async (_dir: string, path: string, item: string | Uint8Array) => {
         await localforage.setItem(`rg-artifact:${path}`, item);
       },
-      async (path) => (await localforage.getItem(`rg-artifact:${path}`)) !== null,
+      async (path: string) => (await localforage.getItem(`rg-artifact:${path}`)) !== null,
     );
     await wallet.startRailgunEngine(
       "gkgo-token-dashboard",
