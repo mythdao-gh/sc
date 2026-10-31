@@ -4,13 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "predev": "npm --prefix ../contract-api run build",
+    "predev": "npm --prefix ../utils/contract-api run build",
     "dev": "node scripts/build-bytecode.mjs && vite",
-    "prebuild": "npm --prefix ../contract-api run build",
+    "prebuild": "npm --prefix ../utils/contract-api run build",
     "build": "node scripts/build-bytecode.mjs && tsc --noEmit && vite build",
     "build:verify-assets": "bash scripts/build-verify-assets.sh",
     "preview": "vite preview",
-    "pretest:unit": "npm --prefix ../contract-api run build",
+    "pretest:unit": "npm --prefix ../utils/contract-api run build",
     "test:unit": "node --test tests/unit/",
     "test:e2e": "npm run test:e2e:typecheck && playwright test",
     "test:e2e:typecheck": "tsc -p tsconfig.e2e.json --noEmit",
@@ -18,7 +18,7 @@
     "check:ui": "node node_modules/svelte-check/bin/svelte-check --tsconfig tsconfig.json"
   },
   "dependencies": {
-    "@gkgo/contract-api": "file:../contract-api",
+    "@gkgo/contract-api": "file:../utils/contract-api",
     "@railgun-community/engine": "^9.9.1",
     "@railgun-community/shared-models": "^8.2.1",
     "@railgun-community/wallet": "^11.3.0",
