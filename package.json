@@ -1,7 +1,7 @@
 {
   "name": "token-contract-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.0.1",
   "type": "module",
   "scripts": {
     "predev": "npm --prefix ../utils/contract-api run build",
