@@ -1,4 +1,4 @@
-# `@gkgo/contract-api` — Abstracted contract interactions, with RAILGUN privacy
+# `@mythdao/contract-api` — Abstracted contract interactions, with RAILGUN privacy
 
 Status: **Phases A–E implemented** (commits 299ce26, b547287, 435eae8, c4fe90a,
 0461a98) **plus the dashboard RAILGUN bootstrap** (src/railgun-session.ts):
@@ -13,7 +13,7 @@ discovery goes through the POI node network and is not a simple SDK call.
 
 ## 1. Goal
 
-A standalone package, `@gkgo/contract-api`, that gives any dApp a single API for
+A standalone package, `@mythdao/contract-api`, that gives any dApp a single API for
 interacting with contracts through pluggable **interaction contexts**:
 
 - **Direct** — the user's wallet signs and sends transactions (today's behavior).
@@ -177,7 +177,7 @@ declare function resolveContext(kind: string, chainId: number,
 - **`DirectContext`** — wraps a viem `WalletClient`; sequential sends, one
   receipt per call. This is a straight extraction of the dashboard's current
   write path, which proves the abstraction against real usage first.
-- **`RailgunContext`** — optional entry point (`@gkgo/contract-api/railgun`) with
+- **`RailgunContext`** — optional entry point (`@mythdao/contract-api/railgun`) with
   peer deps on the `@railgun-community/*` packages so direct-only consumers
   never install the zk stack. Internals:
   - engine bootstrap (`startRailgunEngine` with QuickSync; LevelDB in Node,
@@ -212,13 +212,13 @@ The private-deployment pipeline is the reference implementation:
 
 The package lives **inside this repo** for now (decided): an npm-workspaces
 `packages/` layout, with the root package gaining `"workspaces":
-["packages/*"]` so the dashboard imports `@gkgo/contract-api` directly with no
+["packages/*"]` so the dashboard imports `@mythdao/contract-api` directly with no
 publishing step. Extraction to a standalone repo stays possible later — nothing
 in the package may import from outside `packages/contract-api`.
 
 ```text
 packages/contract-api/
-  package.json            # name @gkgo/contract-api, MIT, tsup build, exports:
+  package.json            # name @mythdao/contract-api, MIT, tsup build, exports:
                           #   "." core, "./railgun" RAILGUN entry (peer deps)
   src/
     core/                 # types, registry, DirectContext, pipeline runner

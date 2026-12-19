@@ -1,4 +1,4 @@
-import type { Address, Hex, ReadProvider } from "@gkgo/contract-api";
+import type { Address, Hex, ReadProvider } from "@mythdao/contract-api";
 import { concat as concatHex, keccak256, zeroPadValue, toBeHex } from "ethers";
 import { Interface } from "ethers";
 import {

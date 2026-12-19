@@ -23,8 +23,8 @@
     ZeroAddress,
     type Signer,
   } from "ethers";
-  import type { Address, Hex } from "@gkgo/contract-api";
-  import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
+  import type { Address, Hex } from "@mythdao/contract-api";
+  import type { EIP1193Provider } from "@mythdao/contract-api/host-railgun";
   type Hash = Hex;
   /** Read side: an ethers Provider satisfies this (call/getCode/getLogs/…). */
   interface PublicClient {
@@ -73,7 +73,7 @@
     modularCoreAbi,
     tokenAbi,
   } from "./abi";
-  import { createDirectContext } from "@gkgo/contract-api";
+  import { createDirectContext } from "@mythdao/contract-api";
   import { Wallet } from "ethers";
 
   import {

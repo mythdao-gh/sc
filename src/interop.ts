@@ -1,5 +1,5 @@
 import { concat, dataLength, toBeHex } from "ethers";
-import type { Address, Hex } from "@gkgo/contract-api";
+import type { Address, Hex } from "@mythdao/contract-api";
 
 /** Minimal big-endian encoding of a chain id, used as an ERC-7930 chain reference. */
 export function chainReference(chainId: number): Hex {

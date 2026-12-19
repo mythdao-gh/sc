@@ -1,4 +1,4 @@
-import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
+import type { EIP1193Provider } from "@mythdao/contract-api/host-railgun";
 
 declare global {
   interface Window {

@@ -1,5 +1,5 @@
 import { AbiCoder, concat, getCreate2Address, getCreateAddress, keccak256, toUtf8Bytes, hexlify, ZeroAddress } from "ethers";
-import type { Address, Hex } from "@gkgo/contract-api";
+import type { Address, Hex } from "@mythdao/contract-api";
 
 const coder = AbiCoder.defaultAbiCoder();
 const encodeAbiParameters = (types: readonly { type: string }[], values: unknown[]): Hex =>

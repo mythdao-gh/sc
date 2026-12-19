@@ -1,5 +1,5 @@
 import { getAddress, isAddress, ZeroAddress } from "ethers";
-import type { Address } from "@gkgo/contract-api";
+import type { Address } from "@mythdao/contract-api";
 
 /** Minimal chain metadata (ethers has no chain registry; only id + default RPC
  *  are consumed here). */

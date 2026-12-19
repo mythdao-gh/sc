@@ -3,14 +3,14 @@
  * (this file was its origin; code sharing keeps one implementation). The ethers
  * conversion lives there; this module only adapts names for sc's callers.
  */
-import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
+import type { EIP1193Provider } from "@mythdao/contract-api/host-railgun";
 import {
   bootstrapRailgunFunding as hostBootstrapFunding,
   bootstrapRailgunSession as hostBootstrapSession,
   calculateBroadcasterFee,
   type RailgunHost,
   type RailgunSession,
-} from "@gkgo/contract-api/src/host-railgun.ts";
+} from "@mythdao/contract-api/host-railgun";
 
 export { calculateBroadcasterFee };
 export type { RailgunSession };

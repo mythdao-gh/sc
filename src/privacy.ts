@@ -1,6 +1,6 @@
 import { JsonRpcProvider, Wallet, type HDNodeWallet, type Signer } from "ethers";
-import type { Address, Hex, ReadProvider } from "@gkgo/contract-api";
-import type { EIP1193Provider } from "@gkgo/contract-api/src/host-railgun.ts";
+import type { Address, Hex, ReadProvider } from "@mythdao/contract-api";
+import type { EIP1193Provider } from "@mythdao/contract-api/host-railgun";
 
 /** Minimal chain handle (id is all the privacy flow needs). */
 export interface Chain {
@@ -8,10 +8,10 @@ export interface Chain {
   name?: string;
 }
 type PublicClient = ReadProvider & { getBalance?(address: string): Promise<bigint> };
-import { runPrivateDeploy } from "@gkgo/contract-api/railgun";
-import type { FundingSource } from "@gkgo/contract-api/railgun";
-import type { ContractCall } from "@gkgo/contract-api";
-import { RAILGUN_CHAIN_IDS } from "@gkgo/contract-api/railgun";
+import { runPrivateDeploy } from "@mythdao/contract-api/railgun";
+import type { FundingSource } from "@mythdao/contract-api/railgun";
+import type { ContractCall } from "@mythdao/contract-api";
+import { RAILGUN_CHAIN_IDS } from "@mythdao/contract-api/railgun";
 
 /** Chains where private (RAILGUN) execution is offered. Optimism is not covered. */
 export function isPrivacySupported(chainId: number | undefined): boolean {
@@ -145,7 +145,7 @@ export async function resolveRailgunFunding(
 declare global {
   interface Window {
     /** Test hook: e2e injects a funding stand-in here. */
-    __contractApiFunding?: () => Promise<import("@gkgo/contract-api/railgun").FundingSource>;
+    __contractApiFunding?: () => Promise<import("@mythdao/contract-api/railgun").FundingSource>;
   }
 }
 
@@ -181,7 +181,7 @@ export async function executeFullyPrivateBatch(opts: FullyPrivateOpts): Promise<
     return window.__contractApiExecutor(opts.batch.calls);
   }
   const { bootstrapRailgunSession, calculateBroadcasterFee } = await import("./railgun-session");
-  const { selectBroadcaster, createWakuBroadcasterClient } = await import("@gkgo/contract-api/railgun");
+  const { selectBroadcaster, createWakuBroadcasterClient } = await import("@mythdao/contract-api/railgun");
 
   stage("session", "prepared");
   const session = await bootstrapRailgunSession({ ...opts });

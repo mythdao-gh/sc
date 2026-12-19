@@ -1,5 +1,5 @@
 import { AbiCoder, concat, getBytes, getCreateAddress, Interface, keccak256, ParamType, Wallet } from "ethers";
-import type { Address, Hex, ReadProvider } from "@gkgo/contract-api";
+import type { Address, Hex, ReadProvider } from "@mythdao/contract-api";
 
 const coder = AbiCoder.defaultAbiCoder();
 const encodeAbiParameters = (types: readonly { type: string }[] | string[], values: unknown[]): Hex =>
@@ -14,7 +14,7 @@ const encodeFunctionData = (opts: { abi: unknown; functionName: string; args?: u
   return iface.encodeFunctionData(frag, opts.args ?? []) as Hex;
 };
 
-import type { ContractCall } from "@gkgo/contract-api";
+import type { ContractCall } from "@mythdao/contract-api";
 import {
   AUTHORITY_SALT,
   CREATEX_ADDRESS,
