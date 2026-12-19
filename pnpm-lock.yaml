@@ -10,22 +10,25 @@ importers:
     dependencies:
       '@mythdao/contract-api':
         specifier: github:mythdao-gh/eth-utils#62bf7f46730d8123916250e81458468995f516b1&path:/contract-api
-        version: https://codeload.github.com/mythdao-gh/eth-utils/tar.gz/62bf7f46730d8123916250e81458468995f516b1#path:/contract-api(@railgun-community/waku-broadcaster-client-web@10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(@safe-global/safe-deployments@1.37.68)(bufferutil@4.2.0)(chai@5.3.3)(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10))(svelte@5.61.1)(utf-8-validate@5.0.10)
+        version: https://codeload.github.com/mythdao-gh/eth-utils/tar.gz/62bf7f46730d8123916250e81458468995f516b1#path:/contract-api(@railgun-community/waku-broadcaster-client-web@10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(@safe-global/safe-deployments@1.37.68)(bufferutil@4.2.0)(chai@5.3.3)(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))(svelte@5.61.1)(utf-8-validate@5.0.10)
       '@railgun-community/engine':
         specifier: ^9.9.1
         version: 9.9.1(bufferutil@4.2.0)(chai@5.3.3)(utf-8-validate@5.0.10)
       '@railgun-community/shared-models':
         specifier: ^8.2.1
-        version: 8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10))
+        version: 8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))
       '@railgun-community/waku-broadcaster-client-web':
         specifier: ^10.0.1
-        version: 10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10)
+        version: 10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10)
       '@railgun-community/wallet':
         specifier: ^11.3.0
         version: 11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10)
       '@safe-global/safe-deployments':
         specifier: ^1.37.65
         version: 1.37.68
+      ethers:
+        specifier: ^6.17.0
+        version: 6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
       level-js:
         specifier: ^6.1.0
         version: 6.1.0
@@ -4008,7 +4011,7 @@ snapshots:
       '@libp2p/interface': 2.11.0
       '@libp2p/peer-id': 5.1.9
       '@noble/ciphers': 1.3.0
-      '@noble/curves': 1.4.2
+      '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.2
       it-length-prefixed: 10.0.2
       it-length-prefixed-stream: 2.0.6
@@ -4832,16 +4835,16 @@ snapshots:
       uint8-varint: 3.0.0
       uint8arrays: 6.1.1
 
-  ? '@mythdao/contract-api@https://codeload.github.com/mythdao-gh/eth-utils/tar.gz/62bf7f46730d8123916250e81458468995f516b1#path:/contract-api(@railgun-community/waku-broadcaster-client-web@10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(@safe-global/safe-deployments@1.37.68)(bufferutil@4.2.0)(chai@5.3.3)(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10))(svelte@5.61.1)(utf-8-validate@5.0.10)'
+  ? '@mythdao/contract-api@https://codeload.github.com/mythdao-gh/eth-utils/tar.gz/62bf7f46730d8123916250e81458468995f516b1#path:/contract-api(@railgun-community/waku-broadcaster-client-web@10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(@safe-global/safe-deployments@1.37.68)(bufferutil@4.2.0)(chai@5.3.3)(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))(svelte@5.61.1)(utf-8-validate@5.0.10)'
   : dependencies:
       '@mythdao/flow-encoding': https://codeload.github.com/mythdao-gh/eth-utils/tar.gz/5e5c1f352a177253557eec97ee4f8951301b575f#path:/encoding(bufferutil@4.2.0)(utf-8-validate@5.0.10)
       '@railgun-community/engine': 9.9.1(bufferutil@4.2.0)(chai@5.3.3)(utf-8-validate@5.0.10)
-      '@railgun-community/shared-models': 8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10))
-      ethers: 6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      '@railgun-community/shared-models': 8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))
+      ethers: 6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
       level-js: 6.1.0
       localforage: 1.10.0
     optionalDependencies:
-      '@railgun-community/waku-broadcaster-client-web': 10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10)
+      '@railgun-community/waku-broadcaster-client-web': 10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10)
       '@railgun-community/wallet': 11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10)
       '@safe-global/safe-deployments': 1.37.68
       svelte: 5.61.1
@@ -4975,9 +4978,13 @@ snapshots:
     dependencies:
       ethers: 6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)
 
-  '@railgun-community/waku-broadcaster-client-web@10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10)':
+  '@railgun-community/shared-models@8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))':
     dependencies:
-      '@railgun-community/shared-models': 8.2.3(ethers@6.14.3(bufferutil@4.2.0)(utf-8-validate@5.0.10))
+      ethers: 6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+
+  '@railgun-community/waku-broadcaster-client-web@10.0.1(@multiformats/multiaddr@12.5.1)(@railgun-community/shared-models@8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)))(@railgun-community/wallet@11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10))(bufferutil@4.2.0)(libp2p@2.8.11)(utf-8-validate@5.0.10)':
+    dependencies:
+      '@railgun-community/shared-models': 8.2.3(ethers@6.17.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))
       '@railgun-community/wallet': 11.3.5(@graphql-tools/utils@9.2.1(graphql@16.15.0))(@types/node@24.19.5)(bufferutil@4.2.0)(chai@5.3.3)(react-native@0.89.1(@babel/core@7.29.20)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@5.0.10))(tslib@2.9.1)(utf-8-validate@5.0.10)
       '@waku/discovery': 0.0.13(@multiformats/multiaddr@12.5.1)(libp2p@2.8.11)
       '@waku/sdk': 0.0.36(@multiformats/multiaddr@12.5.1)(bufferutil@4.2.0)(utf-8-validate@5.0.10)
